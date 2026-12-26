@@ -378,6 +378,9 @@ class Probe:
         self.last_provider_read = float('-inf')
         self.index_name = None
         self.db_bootstrapped = False
+        self.database_signature = None
+        self.database_issues = []
+        self.last_database_read = float('-inf')
         self.discovery_issues = []
         self.trace_identity = None
         self.trace_cursor = None
@@ -393,15 +396,13 @@ class Probe:
             try:
                 self.telemetry = CodexTelemetryReceiver(port=self.telemetry_port)
             except OSError as error:
-                if not self.codex_only:
-                    raise
                 self.telemetry_error = 'Codex telemetry port unavailable (' + type(error).__name__ + ')'
 
     def receipt(self, item, received):
         if item['basis'] != 'codex_otel' and item['session_key'] in self.telemetry_sessions:
             return
         old = self.receipts.get(item['event_key'])
-        if old and old['session_key'] != item['session_key']:
+        if old and old['session_key'] is not None and item['session_key'] is not None and old['session_key'] != item['session_key']:
             self.discovery_issues.append('Conflicting receipt identities were excluded')
             self.receipts.pop(item['event_key'], None)
             return
@@ -478,7 +479,7 @@ class Probe:
         # Keep Windows reads short-lived so Codex can rotate its database. Token
         # tails and OTLP continue at one second; queued metadata catches up on
         # the next tick instead of waiting for another five-second interval.
-        if (self.codex_only and self.last_trace_read is not None
+        if ((self.codex_only or self.config.get('codex_activity_poll_seconds') == '5') and self.last_trace_read is not None
                 and 0 <= self.now - self.last_trace_read < CODEX_ACTIVITY_POLL_SECONDS
                 and 'Codex native activity reader is catching up' not in self.trace_read_issues):
             return list(self.trace_read_issues)
@@ -564,6 +565,27 @@ class Probe:
     def read_database(self, bootstrap=False):
         if self.codex_only:
             return []
+        signature = []
+        for path in (self.database, pathlib.Path(str(self.database) + '-wal')):
+            try:
+                info = path.stat()
+                signature.append((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns))
+            except FileNotFoundError:
+                signature.append(None)
+            except OSError as error:
+                return ['CC-Switch source metadata unavailable (' + type(error).__name__ + ')']
+        signature = tuple(signature)
+        if (not bootstrap and signature[1] is not None and signature == self.database_signature and not self.database_issues
+                and 0 <= self.now - self.last_database_read < 30):
+            return []
+        self.database_signature = signature
+        self.last_database_read = self.now
+        self.database_issues = self.inspect_database(bootstrap)
+        return list(self.database_issues)
+
+    def inspect_database(self, bootstrap=False):
+        if self.codex_only:
+            return []
         issues = []
         if not self.database.is_file():
             return ['CC-Switch database is unavailable']
@@ -605,7 +627,7 @@ class Probe:
                     if bootstrap:
                         self.proxy_seen[key] = stamp
                         continue
-                    if stamp < self.started_at or key in self.proxy_seen:
+                    if stamp < math.floor(self.started_at) or key in self.proxy_seen:
                         continue
                     self.proxy_seen[key] = stamp
                     # Native Codex IDs cannot be joined to arbitrary proxy IDs.
@@ -639,6 +661,8 @@ class Probe:
                             duration = value / 1000
                             break
                     provider = self.providers.get((row['provider_id'], row['app_type']), 'Unresolved provider')
+                    self.receipt(dict(event_key=key, runtime=runtime, session_key=skey, provider=provider,
+                                      model=label(row['model']), output_tokens=count, basis='proxy_elapsed'), self.now)
                     if linked is not None:
                         if linked['provider'] == 'Provider unreported':
                             linked['provider'] = provider

@@ -9,11 +9,11 @@
     "test_live_probe.py"
   ],
   "sha256": {
-    "live_probe.py": "e9b58afc8949b8252220dfbddee26d8294eb0482ca5f94bfd8aef297ab26fb9d",
-    "live_meter.py": "fcb4dd7b3b4bb17aa9bb0c605eedc204863b333b32eedae9f6432ae2dd876442",
+    "live_probe.py": "d3c7004f944690b49d7bb290722bd23075e6baa957236d541e085f57e7dfc50a",
+    "live_meter.py": "97c81212dfd22157187fa795da23dd5beb259a591f20619d8514ddebcc604c66",
     "live_telemetry.py": "83027eb67a5286bb00cb9054b326a9878ff88fb7d6092b351e64cb011b9614f3",
-    "test_live_probe.py": "d60d91599d166c1eaac1d5b4dac2cb38300f0f7e082f7f365507c9fe839052c6",
-    "test_live_meter.py": "5af9b3c5b2ec84ea60e664b4c4ed49a9c6ea37fa438ded97518408af09dbd2ed",
+    "test_live_probe.py": "f39a173658a4aeee8d56e129553aab1001303077312cc7965a40523ccbbb70db",
+    "test_live_meter.py": "084b8080e9fcf7d5a243ecab0f3f256874513d06a18cfc5d3c7218ffa54a49b0",
     "test_live_telemetry.py": "5dc12864a00aebdbb1a02c3dd8215c172e38844954e3da8cb24aac024389d546",
     "test_probe_telemetry.py": "56acd3e1b6d0d447a9b15216845257d141f6fd06dde2e25225701df52af9ba7d",
     "LICENSE": "a45de9bae8c8e71c72d37f900648f8f4e32a43222b9511dc62823280987096c8"
@@ -53,5 +53,14 @@
       "live_meter.py": "95519c49b80e38c1939a01f4788daabbad5cec1699707c818ee897473d2492a2",
       "test_live_meter.py": "73418717373959e123699b5709e9734552cba2cf40b5f6075615c7c077c70828"
     }
+  },
+  "combined_workloads": {
+    "date": "2026-10-12",
+    "changes": [
+      "One local Codex + Claude/CC-Switch collection profile",
+      "Exclusive workload projections after shared response deduplication",
+      "Read-only indexed CC-Switch inputs with unchanged WAL metadata caching",
+      "Combined and workload receipt counters share exact timestamps and 300-second expiry"
+    ]
   }
 }

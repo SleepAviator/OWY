@@ -16,6 +16,10 @@ internal static class Native
     }
     [StructLayout(LayoutKind.Sequential)] internal struct Point { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] internal struct Size { public int Width, Height; }
+    [StructLayout(LayoutKind.Sequential)] internal struct BitmapHeader
+    {public uint Size;public int Width,Height;public ushort Planes,BitCount;public uint Compression,ImageSize;public int XPixelsPerMeter,YPixelsPerMeter;public uint ColoursUsed,ColoursImportant;}
+    [StructLayout(LayoutKind.Sequential)] internal struct BitmapInfo {public BitmapHeader Header;public uint Colours;}
+    [StructLayout(LayoutKind.Sequential,Pack=1)] internal struct Blend {public byte BlendOp,BlendFlags,SourceConstantAlpha,AlphaFormat;}
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] internal struct WindowClass
     {
         public uint Size, Style;
@@ -45,6 +49,11 @@ internal static class Native
     [DllImport("user32.dll")] internal static extern bool ScreenToClient(nint hwnd,ref Point p);
     [DllImport("user32.dll")] internal static extern bool IsWindow(nint hwnd);
     [DllImport("user32.dll")] internal static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll")] internal static extern bool IsChild(nint parent,nint child);
+    [DllImport("user32.dll")] internal static extern nint WindowFromPoint(Point point);
+    [DllImport("user32.dll")] internal static extern nint SetCapture(nint hwnd);
+    [DllImport("user32.dll")] internal static extern nint GetCapture();
+    [DllImport("user32.dll")] internal static extern bool ReleaseCapture();
     [DllImport("user32.dll")] internal static extern nint GetParent(nint hwnd);
     [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint hwnd,out uint pid);
     [DllImport("user32.dll")] internal static extern nint GetWindowDpiAwarenessContext(nint hwnd);
@@ -80,12 +89,16 @@ internal static class Native
     [DllImport("user32.dll")] internal static extern nint LoadIcon(nint instance,nint id);
     [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)] internal static extern nint LoadImage(nint instance,string name,uint type,int cx,int cy,uint flags);
     [DllImport("user32.dll")] internal static extern bool DestroyIcon(nint icon);
-    [DllImport("user32.dll")] internal static extern bool SetLayeredWindowAttributes(nint hwnd,uint key,byte alpha,uint flags);
+    [DllImport("user32.dll",SetLastError=true)] internal static extern bool UpdateLayeredWindow(nint hwnd,nint target,nint position,ref Size size,nint source,ref Point origin,uint key,ref Blend blend,uint flags);
     [DllImport("user32.dll")] internal static extern nint SetWinEventHook(uint min,uint max,nint module,WinEventProc callback,uint pid,uint thread,uint flags);
     [DllImport("user32.dll")] internal static extern bool UnhookWinEvent(nint hook);
     [DllImport("gdi32.dll",CharSet=CharSet.Unicode)] internal static extern nint CreateFont(int height,int width,int escape,int orientation,int weight,uint italic,uint underline,uint strike,uint charset,uint outPrecision,uint clipPrecision,uint quality,uint family,string face);
     [DllImport("gdi32.dll")] internal static extern nint SelectObject(nint dc,nint obj);
     [DllImport("gdi32.dll")] internal static extern bool DeleteObject(nint obj);
+    [DllImport("gdi32.dll")] internal static extern nint CreateCompatibleDC(nint dc);
+    [DllImport("gdi32.dll")] internal static extern nint CreateDIBSection(nint dc,ref BitmapInfo info,uint usage,out nint pixels,nint section,uint offset);
+    [DllImport("gdi32.dll")] internal static extern bool GdiFlush();
+    [DllImport("gdi32.dll")] internal static extern bool DeleteDC(nint dc);
     [DllImport("gdi32.dll")] internal static extern int SetBkMode(nint dc,int mode);
     [DllImport("gdi32.dll")] internal static extern uint SetTextColor(nint dc,uint color);
     [DllImport("gdi32.dll")] internal static extern nint CreateSolidBrush(uint color);

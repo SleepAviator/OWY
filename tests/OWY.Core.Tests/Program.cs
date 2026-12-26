@@ -29,6 +29,7 @@ Directory.CreateDirectory(root);
 try
 {
     EcoQoSTests.Run();
+    TaskbarGeometryTests.Run();
     await GpuTests.Run();
     NvidiaTests.Run();
     DirectSensorTests.Run();
@@ -39,7 +40,44 @@ try
         """);
     Equal(2.5d,protocol.Pace300Tps!.Value,"Python IPC five minute rate field");
     Equal(750L,protocol.Pace300Tokens,"Python IPC output count field");
-    var epoch=new DateTimeOffset(2026,10,9,0,0,0,TimeSpan.Zero);
+    var mixed=Protocol.ParseCodex("""
+        {"version":1,"sequence":1,"sampled_at":1791504000,"total_tps":100,"average_tps":50,
+         "contributing_sessions":2,"pace_300_tps":1.6666666666666667,"pace_300_tokens":500,"pace_partial":false,
+         "coverage":"complete","issues":[],"pending_count":0,"sessions":[],
+         "groups":{"codex":{"total_tps":60,"average_tps":60,"contributing_sessions":1,"pace_300_tps":1,"pace_300_tokens":300,"pace_partial":false,"coverage":"complete","pending_count":0},
+                   "cc_switch":{"total_tps":40,"average_tps":40,"contributing_sessions":1,"pace_300_tps":0.6666666666666666,"pace_300_tokens":200,"pace_partial":false,"coverage":"complete","pending_count":0}},
+         "receipt_changes":[{"second":1791503999,"output_tokens":500,"observed":true,"partial":false,"codex_tokens":300,"cc_switch_tokens":200,"observed_groups":3,"partial_groups":0}]}
+        """);
+    Equal(40d,mixed.Groups["cc_switch"].TotalTps!.Value,"CC-Switch IPC is preserved");
+    var groupRoot=Path.Combine(root,"workloads");
+    // Restarted history is coarse by minute: use a completed minute so this
+    // assertion never depends on the wall clock's position within a minute.
+    var groupNow=DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()/60*60-2);
+    var groupStamp=groupNow.ToUnixTimeSeconds();
+    await using(var engine=new MonitorEngine(groupRoot))
+    {
+        await engine.Publish(mixed with{SampledAt=groupStamp,ReceiptChanges=[mixed.ReceiptChanges[0] with{Second=groupStamp}]});
+        var combined=await engine.View(600,120);
+        Equal(500L,combined.OutputTokens,"Combined history counts both sources once");
+        Equal(300L,(await engine.View(600,120,"codex")).OutputTokens,"Codex history stays separate");
+        Equal(200L,(await engine.View(600,120,"cc_switch")).OutputTokens,"CC-Switch history stays separate");
+        Equal(0L,engine.JournalBytes,"Workload charts do not introduce per-second writes");
+    }
+    using(var restoredCombined=new History(groupRoot,DateTimeOffset.UtcNow))
+    using(var legacy=new History(Path.Combine(root,"legacy-import"),DateTimeOffset.UtcNow))
+    {
+        legacy.ImportCodexLegacy(restoredCombined);
+        Equal(0L,legacy.View(600,DateTimeOffset.UtcNow).OutputTokens,"Mixed history never becomes legacy Codex");
+    }
+    await using(var restoredEngine=new MonitorEngine(groupRoot))
+    {
+        Equal(500L,(await restoredEngine.View(600,120)).OutputTokens,"Combined history survives restart");
+        Equal(300L,(await restoredEngine.View(600,120,"codex")).OutputTokens,"Codex history survives restart");
+        Equal(200L,(await restoredEngine.View(600,120,"cc_switch")).OutputTokens,"CC-Switch history survives restart");
+    }
+    // Dispose flushes against today's clock. Keep the fixture in retention
+    // and start at UTC midnight so the test always writes a single daily file.
+    var epoch=new DateTimeOffset(DateTime.UtcNow.Date.AddDays(-1),TimeSpan.Zero);
     var clock=epoch;
     using(var history=new History(root,epoch))
     {
@@ -70,11 +108,39 @@ try
         Equal("Recovered an interrupted journal record",restored.Issue,"Incomplete final record recovery");
         Equal(0L,restored.BytesWritten,"Startup has no exports");
     }
+    Equal("—",Display.Bytes(null,true),"Missing traffic is distinct from idle");
+    Equal("0 B/s",Display.Bytes(0),"Idle link");
+    Equal("1 KB/s",Display.Bytes(1000),"Decimal network units");
+    Equal("1MB",Display.Bytes(999_600,true),"Compact traffic promotes a rounded 1000K");
+    Equal("1 MB/s",Display.Bytes(1_000_000),"Full rate in popup");
+    Equal("12MB",Display.Bytes(12_300_000,true),"Narrow network values stay legible");
+    Equal("2GB",Display.Bytes(2_000_000_000,true),"Gigabytes per second");
+    Equal("↑14KB ↓3MB",Display.Network(14000,3000000),"Uppercase B marks byte rates");
+    Equal("↑14KB↓3MB",Display.Network(14000,3000000,true),"Mixed units remain explicit");
+    Equal("↑140 ↓320 KB",Display.Network(140000,320000,true),"Tight layout shares matching units");
+    Equal("↑—↓0B",Display.Network(null,0,true),"No observation stays distinct from zero");
     Equal("— W",Display.Power(HardwareReading.Empty),"Missing power remains explicit");
-    var componentReading=HardwareReading.Empty with{ComponentWatts=28,ComponentPowerBasis="CPU+GPU"};
-    Equal("CPU+GPU 28 W",Display.Power(componentReading),"Taskbar component subtotal has an explicit label");
+    var componentReading=HardwareReading.Empty with{ComponentWatts=28,ComponentPowerBasis="APU+dGPU"};
+    Equal("28 W",Display.Power(componentReading),"Taskbar power omits the source label");
+    Equal("29 W",Display.Power(componentReading with{ComponentWatts=28.7,ComponentPowerBasis="APU"}),"Round only the taskbar wattage");
+    var stripRows=OWY.Taskbar.TaskbarHost.Rows("↑12KB ↓1.3MB","42 t/s","28 W",false);
+    Equal(2,stripRows.Length,"At most two taskbar lines");
+    Equal("↑12KB ↓1.3MB",stripRows[0],"Both rates go on top");
+    Equal("42 t/s  28 W",stripRows[1],"Token rate and power share the bottom line");
+    Equal("42t/s  28W",OWY.Taskbar.TaskbarHost.Rows("↑12KB ↓1.3MB","42 t/s","28 W",true)[1],"Compact units");
+    Equal("42 t/s  28 W",OWY.Taskbar.TaskbarHost.Rows("","42 t/s","28 W",false)[0],"No split when network is disabled");
+    Equal("42 t/s",OWY.Taskbar.TaskbarHost.Rows("↑12KB ↓1.3MB","42 t/s","",false)[1],"Power can be hidden");
     Equal<double?>(null,componentReading.SystemWatts,"Component subtotal never becomes whole-system power");
     Equal("25 W",Display.Power(componentReading with{SystemWatts=25,PowerBasis="Battery discharge"}),"Whole-system battery reading takes precedence");
+    Equal("Battery discharge  25 W",Display.PowerSummary(componentReading with{SystemWatts=25}),"Battery source supersedes component subtotal");
+    Equal("AMD + NVIDIA subtotal  28 W",Display.PowerSummary(componentReading),"Popup labels component totals");
+    Equal("NVIDIA board  28 W",Display.PowerSummary(componentReading with{ComponentPowerBasis="GPU"}),"GPU-only power is not system power");
+    Equal("Power unavailable",Display.PowerSummary(HardwareReading.Empty),"No guessed watts");
+    var bin=new ChartBin(0,30,null,null,900,0,1,1);
+    Equal(true,Display.ReceiptInterval(bin).EndsWith("900 tokens  ·  30 t/s"),"One chart shows count and received output per second");
+    Equal(true,Display.ReceiptInterval(bin with{OutputTokens=0}).EndsWith("0 tokens  ·  0 t/s"),"Observed idle");
+    Equal(true,Display.ReceiptInterval(bin with{OutputTokens=0,ReceiptObservedCoverage=0,ReceiptCoverage=0}).EndsWith("No observations"),"Missing interval");
+    Equal(true,Display.ReceiptInterval(bin with{ReceiptCoverage=0.5}).EndsWith("partial"),"Partial interval");
     Equal(25d,WindowsSensors.DischargeWatts(false,false,true,-25000)!.Value,"Battery discharge in signed milliwatts");
     Equal<double?>(null,WindowsSensors.DischargeWatts(true,false,true,-25000),"AC excludes battery discharge substitute");
     Equal<double?>(null,WindowsSensors.DischargeWatts(false,true,false,25000),"Charging rate never becomes system power");
@@ -140,6 +206,9 @@ try
     Equal(true,sensorSample?.CpuPercent is >=0 and <=100,"Windows CPU delta is valid");
     if(sensorSample?.OnBattery==false)Equal<double?>(null,sensorSample.SystemWatts,"AC component readings remain separate from whole-system watts");
     Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{hardware_sample=sensorSample},Protocol.Json));
+    Equal<double?>(null,sensorSample?.DiskBytesPerSecond,"Disk activity is only read for the open popup");
+    Equal<double?>(null,sensorSample?.GpuPercent,"No GPU query when both popup and taskbar watts are off");
+    Equal(false,sensorSample!.Details.Any(s=>s.Id.StartsWith("storage:")),"No capacity scan when collapsed");
     Console.WriteLine("OWY history regression checks passed");
 }
 finally {Directory.Delete(root,true);}

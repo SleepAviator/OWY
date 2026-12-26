@@ -53,8 +53,7 @@ public sealed class WindowsSensors : IAsyncDisposable
     public void EnableTaskbarPower(bool value)=>taskbarPowerEnabled=value;
     async Task Run()
     {
-        using var disk=new PdhCounter(@"\PhysicalDisk(_Total)\Disk Bytes/sec");
-        using var gpu=new PdhCounter(@"\GPU Engine(*)\Utilization Percentage");
+        PdhCounter? disk=null,gpu=null;
         using var amd=new AmdSensors();
         using var nvidia=new NvidiaSensors(CanPollNvidia);
         using var nvidiaExtras=new NvidiaExtraSensors(()=>CanReadAuxiliary() && CanPollNvidia());
@@ -66,24 +65,26 @@ public sealed class WindowsSensors : IAsyncDisposable
         double? cpu=null,memory=null,used=null,total=null,up=null,down=null,diskRate=null,gpuRate=null,watts=null,battery=null;
         long tick=0;double lastNetwork=Stopwatch.GetTimestamp()/(double)Stopwatch.Frequency;
         var capacity=new List<SensorValue>();bool wasSuspended=false,hadDetails=false;
-        long nextFans=0,nextNvme=0,nextBattery=0;
+        long nextFans=0,nextNvme=0,nextBattery=0,nextCapacity=0,nextDisk=0;
         NetworkInterface[] interfaces=[];
         GpuAdapter[] adapters=[];HashSet<string> displays=[];
         try
         {
             while(await timer.WaitForNextTickAsync(stop.Token))
             {
+                // Publish the transition once. The token worker still accounts for receipts.
+                if(suspended && wasSuspended)continue;
                 using(EcoQoS.EnterThread())
                 {
                     var now=DateTimeOffset.UtcNow;tick++;
                     double cost=CpuClock();
                     var issues=new List<string>();
-                    bool powerValid=Native.GetSystemPowerStatus(out var power);
-                    bool saver=powerValid && power.Saver==1,onBattery=powerValid && power.Ac==0;
-                    if(!powerValid)issues.Add("Battery status unavailable");
                     if(suspended)
                     {
                         Interlocked.Exchange(ref gpuObserved,0);Volatile.Write(ref selection,GpuSelection.Unknown);
+                        Volatile.Write(ref adapterLoads,null);
+                        disk?.Dispose();disk=null;gpu?.Dispose();gpu=null;
+                        diskRate=gpuRate=null;capacity.Clear();nextCapacity=0;
                         amd.Clear();Volatile.Write(ref amdReading,amd.Latest);
                         nvidia.Clear();Volatile.Write(ref nvidiaReading,nvidia.Latest);
                         fans.Clear();nvme.Clear();batteryDetails.Clear();nvidiaExtras.Clear();DirectReading=DeviceReading.Empty;hadDetails=false;
@@ -92,6 +93,9 @@ public sealed class WindowsSensors : IAsyncDisposable
                     }
                     else
                     {
+                        bool powerValid=Native.GetSystemPowerStatus(out var power);
+                        bool saver=powerValid && power.Saver==1,onBattery=powerValid && power.Ac==0;
+                        if(!powerValid)issues.Add("Battery status unavailable");
                         if(wasSuspended){oldTotal=0;counters.Clear();networkDirty=true;wasSuspended=false;tick=1;}
                         if(tick==1 || tick%(saver?4:2)==0)
                         {
@@ -128,35 +132,65 @@ public sealed class WindowsSensors : IAsyncDisposable
                         }
                         catch(NetworkInformationException ex){up=down=null;issues.Add("Network counters unavailable: "+ex.ErrorCode);}
                         Cost("network",ref cost);
-                        bool needComponents=nativeDetailsEnabled || (taskbarPowerEnabled && !(onBattery && watts.HasValue));
+                        bool slowTick=tick==1 || tick%(saver?10:5)==0;
+                        // Resolve discharge first, including the first tick after unplugging.
+                        if(slowTick || onBattery!=latest.OnBattery)
+                        {
+                            battery=powerValid && power.Percent<=100?power.Percent:null;
+                            watts=null;
+                            if(onBattery && Native.CallNtPowerInformation(5,0,0,out var state,(uint)Marshal.SizeOf<Native.BatteryState>())==0)
+                                watts=DischargeWatts(state.Ac!=0,state.Charging!=0,state.Discharging!=0,state.Rate);
+                        }
+                        Cost("battery",ref cost);
+                        double? systemWatts=onBattery?watts:null;
+                        bool detailsVisible=nativeDetailsEnabled;
+                        bool needComponents=detailsVisible || (taskbarPowerEnabled && !systemWatts.HasValue);
                         // GPU Engine counters are maintained by Windows. Reading them
                         // does not initialize NVIDIA's hardware-monitoring APIs.
-                        if(needComponents || tick==1 || tick%(saver?10:5)==0)
+                        if(needComponents)
                         {
-                            if(tick==1 || tick%60==0)
+                            if(gpu is null || tick%60==0)
                             {
                                 try{adapters=GpuTopology.Adapters();}
                                 catch(InvalidDataException ex){adapters=[];issues.Add(ex.Message);}
                             }
-                            if(tick==1 || tick%(saver?10:5)==0)displays=GpuTopology.ActiveDisplays();
+                            if(gpu is null || slowTick)displays=GpuTopology.ActiveDisplays();
+                            gpu??=new PdhCounter(@"\GPU Engine(*)\Utilization Percentage");
                             gpuRate=gpu.ReadGpu();
+                            if(gpu.Issue is {} g)issues.Add(g);
                             Volatile.Write(ref adapterLoads,gpu.AdapterLoads);
                             Volatile.Write(ref selection,OWY.Hardware.GpuSelection.Select(adapters,gpu.AdapterLoads,displays));
                             Interlocked.Exchange(ref gpuObserved,Stopwatch.GetTimestamp());
                             Cost("gpu",ref cost);
                         }
-                        if(tick==1 || tick%(saver?10:5)==0)
+                        else if(gpu is not null)
                         {
-                            diskRate=disk.Read();Cost("disk",ref cost);
-                            if(disk.Issue is {} d)issues.Add(d);if(gpu.Issue is {} g)issues.Add(g);
-                            battery=powerValid && power.Percent<=100?power.Percent:null;
-                            watts=null;
-                            if(Native.CallNtPowerInformation(5,0,0,out var state,(uint)Marshal.SizeOf<Native.BatteryState>())==0)
-                                watts=DischargeWatts(state.Ac!=0,state.Charging!=0,state.Discharging!=0,state.Rate);
+                            gpu.Dispose();gpu=null;gpuRate=null;
+                            Interlocked.Exchange(ref gpuObserved,0);
+                            Volatile.Write(ref adapterLoads,null);
+                            Volatile.Write(ref selection,GpuSelection.Unknown);
                         }
-                        Cost("battery",ref cost);
-                        if(tick==1 || tick%60==0)
+                        // Disk throughput has no taskbar or journal consumer. Prime on
+                        // open, then measure a fresh interval instead of the hidden time.
+                        if(!detailsVisible)
                         {
+                            disk?.Dispose();disk=null;diskRate=null;
+                        }
+                        else if(disk is null)
+                        {
+                            disk=new PdhCounter(@"\PhysicalDisk(_Total)\Disk Bytes/sec");
+                            nextDisk=tick+1;
+                        }
+                        else if(tick>=nextDisk)
+                        {
+                            diskRate=disk.Read();nextDisk=tick+(saver?10:5);
+                        }
+                        if(disk?.Issue is {} d)issues.Add(d);
+                        Cost("disk",ref cost);
+                        if(!CanReadAuxiliary()){capacity.Clear();nextCapacity=0;}
+                        else if(tick>=nextCapacity)
+                        {
+                            nextCapacity=tick+(saver?300:60);
                             capacity.Clear();
                             foreach(var drive in DriveInfo.GetDrives().Where(x=>x.DriveType==DriveType.Fixed && x.IsReady))
                             {
@@ -184,8 +218,6 @@ public sealed class WindowsSensors : IAsyncDisposable
                             else{fans.Clear();nvme.Clear();batteryDetails.Clear();DirectReading=DeviceReading.Empty;hadDetails=false;}
                         }
                         else if(hadDetails){fans.Clear();nvme.Clear();batteryDetails.Clear();DirectReading=DeviceReading.Empty;hadDetails=false;}
-                        double? systemWatts=onBattery?watts:null;
-                        needComponents=nativeDetailsEnabled || (taskbarPowerEnabled && !systemWatts.HasValue);
                         if(needComponents)
                         {
                             if(tick==1 || tick%(saver?10:5)==0 || amd.Latest==AmdReading.Empty)
@@ -243,6 +275,7 @@ public sealed class WindowsSensors : IAsyncDisposable
         }
         finally
         {
+            disk?.Dispose();gpu?.Dispose();
             try{nvidia.Dispose();}
             finally
             {
@@ -268,6 +301,7 @@ public sealed class WindowsSensors : IAsyncDisposable
 sealed class PdhCounter : IDisposable
 {
     nint query,counter;
+    byte[] gpuBuffer=[];
     public string? Issue {get;private set;}
     public IReadOnlyDictionary<string,double>? AdapterLoads {get;private set;}
     public PdhCounter(string path)
@@ -288,31 +322,60 @@ sealed class PdhCounter : IDisposable
     {
         AdapterLoads=null;
         if(counter==0 || Native.PdhCollectQueryData(query)!=0)return null;
-        uint size=0,count=0;uint status=Native.PdhGetFormattedCounterArray(counter,0x200,ref size,ref count,0);
-        if(status!=0x800007d2 || size>4*1024*1024)return null;
-        var buffer=Marshal.AllocHGlobal((int)size);
-        try
+        // PDH stores pointers to UTF-16 names inside this buffer. Keep it pinned
+        // and reuse its capacity until the number of GPU instances grows.
+        uint size=(uint)gpuBuffer.Length,count=0;
+        nint address=size==0?0:Marshal.UnsafeAddrOfPinnedArrayElement(gpuBuffer,0);
+        uint status=Native.PdhGetFormattedCounterArray(counter,0x200,ref size,ref count,address);
+        const uint moreData=0x800007d2;
+        if(status==moreData)
         {
-            if(Native.PdhGetFormattedCounterArray(counter,0x200,ref size,ref count,buffer)!=0)return null;
-            var engines=new Dictionary<string,double>();int itemSize=Marshal.SizeOf<Native.CounterItem>();
-            if(count*itemSize>size)return null;
-            for(int i=0;i<count;i++)
+            // Only a zero-size probe returns a reliable required size.
+            if(address!=0)
             {
-                var item=Marshal.PtrToStructure<Native.CounterItem>(buffer+i*itemSize);string name=Marshal.PtrToStringUni(item.Name)??"";
-                int at=name.IndexOf("luid_",StringComparison.Ordinal);
-                if(at<0 || item.Data.Status>1 || !double.IsFinite(item.Data.Value) || item.Data.Value<0)continue;
-                string key=name[at..].ToLowerInvariant();engines[key]=engines.GetValueOrDefault(key)+item.Data.Value;
+                size=0;
+                if(Native.PdhGetFormattedCounterArray(counter,0x200,ref size,ref count,0)!=moreData)return null;
             }
-            var adapters=new Dictionary<string,double>();
-            foreach(var engine in engines)
-            {
-                int end=engine.Key.IndexOf("_phys_",StringComparison.Ordinal);if(end<0)continue;
-                string key=engine.Key[..end];adapters[key]=Math.Max(adapters.GetValueOrDefault(key),Math.Clamp(engine.Value,0,100));
-            }
-            AdapterLoads=adapters;
-            return engines.Count>0?Math.Clamp(engines.Values.Max(),0,100):null;
+            if(size is 0 or >4*1024*1024)return null;
+            size=Math.Min(4*1024*1024u,size+4096);
+            gpuBuffer=GC.AllocateUninitializedArray<byte>((int)size,pinned:true);
+            address=Marshal.UnsafeAddrOfPinnedArrayElement(gpuBuffer,0);
+            status=Native.PdhGetFormattedCounterArray(counter,0x200,ref size,ref count,address);
         }
-        finally{Marshal.FreeHGlobal(buffer);}
+        if(status!=0 || size>gpuBuffer.Length)return null;
+        AdapterLoads=ParseGpu(gpuBuffer.AsSpan(0,(int)size),address,count);
+        return AdapterLoads is {Count:>0}?AdapterLoads.Values.Max():null;
+    }
+    internal static Dictionary<string,double>? ParseGpu(ReadOnlySpan<byte> buffer,nint address,uint count)
+    {
+        var items=MemoryMarshal.Cast<byte,Native.CounterItem>(buffer);
+        if(count>items.Length)return null;
+        var adapters=new Dictionary<string,double>(StringComparer.OrdinalIgnoreCase);
+        var loads=adapters.GetAlternateLookup<ReadOnlySpan<char>>();
+        var engines=new Dictionary<string,double>(StringComparer.OrdinalIgnoreCase).GetAlternateLookup<ReadOnlySpan<char>>();
+        int header=(int)count*Marshal.SizeOf<Native.CounterItem>();
+        foreach(ref readonly var item in items[..(int)count])
+        {
+            double value=item.Data.Value;
+            if(item.Data.Status>1 || !double.IsFinite(value) || value<0)continue;
+            nint offset=item.Name-address;
+            if(offset<header || offset>=buffer.Length || (offset&1)!=0)continue;
+            var chars=MemoryMarshal.Cast<byte,char>(buffer[(int)offset..]);
+            int length=chars.IndexOf('\0');if(length<0)continue;
+            var name=chars[..length];
+            int start=name.IndexOf("luid_",StringComparison.Ordinal);if(start<0)continue;
+            var engine=name[start..];
+            int end=engine.IndexOf("_phys_",StringComparison.Ordinal);if(end<0)continue;
+            var adapter=engine[..end];
+            // A valid idle engine establishes zero. Only active engines need a
+            // per-process sum, and only the busiest engine counts for the GPU.
+            if(value==0){loads.TryAdd(adapter,0);continue;}
+            engines.TryGetValue(engine,out double previous);
+            double sum=Math.Min(100,previous+value);
+            engines[engine]=sum;
+            if(!loads.TryGetValue(adapter,out double peak) || sum>peak)loads[adapter]=sum;
+        }
+        return adapters;
     }
     public void Dispose(){if(query!=0)Native.PdhCloseQuery(query);}
 }

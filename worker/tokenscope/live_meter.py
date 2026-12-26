@@ -89,8 +89,29 @@ def validate_packet(packet):
         clean_pending.append({'session_key': session, 'runtime': _label(item.get('runtime')),
                               'provider': _label(item.get('provider')), 'model': _label(item.get('model')),
                               'status': item['status']})
-    return {'version': 1, 'sampled_at': sampled, 'samples': clean, 'pending_sessions': clean_pending,
-            'coverage': {'status': status, 'issues': [_label(s) for s in issues]}}
+    result = {'version': 1, 'sampled_at': sampled, 'samples': clean, 'pending_sessions': clean_pending,
+              'coverage': {'status': status, 'issues': [_label(s) for s in issues]}}
+    if 'receipts' in packet:
+        receipts = packet['receipts']
+        if not isinstance(receipts, list) or len(receipts) > 8192:
+            raise ValueError('Invalid live receipt collection')
+        result['receipts'] = []
+        for item in receipts:
+            key, session = item.get('event_key'), item.get('session_key')
+            tokens, received = item.get('output_tokens'), _number(item.get('received_at'))
+            if (not isinstance(key, str) or not key or len(key) > 256 or
+                    (session is not None and (not isinstance(session, str) or not session or len(session) > 256)) or
+                    type(tokens) is not int or not 0 < tokens < 2**63 or received > sampled + 1 or
+                    item.get('basis') not in ('native_log', 'codex_otel', 'proxy_elapsed')):
+                raise ValueError('Invalid live receipt fields')
+            result['receipts'].append(dict(event_key=key, session_key=session, output_tokens=tokens,
+                received_at=received, runtime=_label(item.get('runtime')), provider=_label(item.get('provider')),
+                model=_label(item.get('model')), basis=item['basis']))
+        authority = packet.get('authoritative_sessions', [])
+        if not isinstance(authority, list) or len(authority) > 2048 or any(not isinstance(k, str) or not k or len(k)>256 for k in authority):
+            raise ValueError('Invalid receipt authority')
+        result['authoritative_sessions'] = authority
+    return result
 
 
 def _canonical_responses(candidates, source_order, telemetry_sessions=()):
@@ -117,7 +138,25 @@ def _canonical_responses(candidates, source_order, telemetry_sessions=()):
     return selected, conflicts
 
 
-def project_sources(states, now):
+def workload_key(item):
+    # Client families are exclusive: routed Codex is still Codex. Claude native
+    # reports and other CC-Switch clients form the other workload, not a provider
+    # or API-routing change.
+    return 'codex' if item.get('runtime') == 'codex' else 'cc_switch'
+
+
+def workload_issue(issue, workload):
+    lower = issue.lower()
+    if 'cc-switch' in lower or lower.startswith('claude'):
+        return workload == 'cc_switch'
+    if 'codex' in lower:
+        return workload == 'codex'
+    if 'proxy' in lower:
+        return workload == 'cc_switch'
+    return True
+
+
+def project_sources(states, now, *, include_groups=True):
     """Project one consistent window using source-relative ages, not host clock sync."""
     sources, pending, issues, candidates = [], [], [], {}
     fresh = 0
@@ -189,11 +228,34 @@ def project_sources(states, now):
     status = 'partial' if partial else 'complete'
     if not fresh:
         status = 'initializing' if all(s['status'] == 'initializing' for s in sources) else 'unavailable'
-    return {'enabled': True, 'status': status,
-            'sampled_at': datetime.now(timezone.utc).isoformat(), 'window_seconds': WINDOW_SECONDS,
-            'total_tps': total, 'average_tps': average, 'contributing_sessions': count,
-            'sources': sources, 'sessions': sessions, 'pending_sessions': pending,
-            'issues': list(dict.fromkeys(issues))}
+    result = {'enabled': True, 'status': status,
+              'sampled_at': datetime.now(timezone.utc).isoformat(), 'window_seconds': WINDOW_SECONDS,
+              'total_tps': total, 'average_tps': average, 'contributing_sessions': count,
+              'sources': sources, 'sessions': sessions, 'pending_sessions': pending,
+              'issues': list(dict.fromkeys(issues))}
+    if include_groups:
+        # Split only after canonical selection. Conflicting copies cannot become
+        # two valid responses merely because they land in different panels.
+        winners = {(name, sample['event_key']) for name, sample, _ in selected}
+        groups = {}
+        for workload in ('codex', 'cc_switch'):
+            scoped = {}
+            for name, state in states.items():
+                scoped[name] = dict(state)
+                packet = state.get('packet')
+                if packet is None:
+                    continue
+                samples = [sample for sample in packet['samples']
+                           if (name, sample['event_key']) in winners and workload_key(sample) == workload]
+                waits = [item for item in packet['pending_sessions'] if workload_key(item) == workload]
+                gaps = [issue for issue in packet['coverage']['issues'] if workload_issue(issue, workload)]
+                if conflicts:
+                    gaps.append('Conflicting response copies were excluded')
+                scoped[name]['packet'] = dict(packet, samples=samples, pending_sessions=waits,
+                    coverage=dict(status='partial' if gaps or waits else 'complete', issues=gaps))
+            groups[workload] = project_sources(scoped, now, include_groups=False)
+        result['groups'] = groups
+    return result
 
 
 class ReceivedOutput:
@@ -203,8 +265,9 @@ class ReceivedOutput:
     are cumulative per response, so repeated heartbeats and copies add no tokens.
     This measures reported output arriving, not unobserved network-stream chunks.
     """
-    def __init__(self, now, retention_seconds=OUTPUT_AVERAGE_SECONDS):
+    def __init__(self, now, retention_seconds=OUTPUT_AVERAGE_SECONDS, workload=None):
         self.retention_seconds = max(OUTPUT_AVERAGE_SECONDS, retention_seconds)
+        self.workload = workload
         self.seconds, self.responses, self.telemetry_sessions = {}, {}, {}
         self.next_second = math.floor(now)
         self.last_tick = now
@@ -260,6 +323,8 @@ class ReceivedOutput:
                 self.responses[key] = dict(tokens=0, runtime=None, session=None, basis=None,
                                            arrivals=[], excluded='conflict', last_seen=now)
         for _, sample, received in selected:
+            if self.workload is not None and workload_key(sample) != self.workload:
+                continue
             key = sample['event_key']
             previous = self.responses.setdefault(key, dict(tokens=0, runtime=sample['runtime'],
                 session=sample['session_key'], basis=sample['basis'], arrivals=[], excluded=False, last_seen=now))

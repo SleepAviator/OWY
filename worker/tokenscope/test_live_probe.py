@@ -633,6 +633,17 @@ class LiveProbeTests(unittest.TestCase):
         self.assertEqual(p.snapshot(BASE + 5)['pending_sessions'][0]['status'], 'missing_timing')
         self.assertEqual(p.snapshot(BASE + 9)['pending_sessions'], [])
 
+    def test_proxy_receipt_survives_missing_timing_and_imports_are_excluded(self):
+        p = self.probe()
+        self.proxy(second=3, runtime='claude', duration=None)
+        self.proxy(second=3, rid='imported', runtime='claude', source='claude_session')
+        packet = p.snapshot(BASE + 4)
+        self.assertEqual(packet['samples'], [])
+        self.assertEqual(len(packet['receipts']), 1)
+        self.assertEqual(packet['receipts'][0]['output_tokens'], 200)
+        self.assertEqual(packet['receipts'][0]['basis'], 'proxy_elapsed')
+        self.assertEqual(packet['receipts'][0]['received_at'], BASE + 4)
+
     def test_proxy_generated_uuid_is_not_assumed_to_be_session(self):
         p = self.probe()
         self.proxy(second=3, sid=SID)

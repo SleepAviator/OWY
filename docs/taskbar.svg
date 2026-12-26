@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="176" viewBox="0 0 920 176" role="img" aria-labelledby="title desc">
+  <title id="title">OWY taskbar example</title>
+  <desc id="desc">The top row shows upload and download in bytes per second. The second row shows generation speed and rounded power.</desc>
+  <rect width="920" height="176" rx="18" fill="#121c2b"/>
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <rect x="322" y="22" width="276" height="132" rx="12" fill="#242f41" stroke="#42516b"/>
+    <g fill="#ffffff" font-size="29" text-anchor="middle">
+      <text x="460" y="76">↑14KB  ↓3.2MB</text>
+      <text x="460" y="121" xml:space="preserve">48 t/s   26 W</text>
+    </g>
+    <g fill="#d8e7fb" font-size="18">
+      <text x="48" y="68">Upload</text>
+      <text x="48" y="119">Generated tokens / s</text>
+      <text x="873" y="68" text-anchor="end">Download</text>
+      <text x="873" y="119" text-anchor="end">Power in watts</text>
+    </g>
+    <path d="M129 62 H322 M230 113 H322 M598 62 H765 M598 113 H734" fill="none" stroke="#637b98" stroke-width="1.5"/>
+    <g fill="#7dd3fc"><circle cx="322" cy="62" r="4"/><circle cx="598" cy="62" r="4"/></g>
+    <g fill="#f4b862"><circle cx="322" cy="113" r="4"/><circle cx="598" cy="113" r="4"/></g>
+  </g>
+</svg>

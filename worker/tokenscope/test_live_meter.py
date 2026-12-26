@@ -26,6 +26,32 @@ def frame(samples=None, received=200, **extra):
 
 
 class WindowTests(unittest.TestCase):
+    def test_codex_telemetry_gap_does_not_make_cc_switch_idle_unknown(self):
+        state = frame()
+        state['packet']['coverage'] = {'status':'partial','issues':['Waiting for a recent Codex telemetry export; side-chat coverage is unavailable']}
+        result = project_sources({'host':state},200)
+        self.assertIsNone(result['groups']['codex']['total_tps'])
+        self.assertEqual(result['groups']['cc_switch']['total_tps'],0)
+        self.assertEqual(result['groups']['cc_switch']['status'],'complete')
+
+    def test_workloads_conserve_total_and_average_uses_all_sessions(self):
+        states = {'host': frame([sample('c1', 's1', 300), sample('c2', 's2', 100),
+                                dict(sample('cc', 's3', 200), runtime='claude', basis='proxy_elapsed')])}
+        result = project_sources(states, 200)
+        self.assertEqual(result['total_tps'], 120)
+        self.assertEqual(result['average_tps'], 40)
+        self.assertEqual(result['groups']['codex']['total_tps'], 80)
+        self.assertEqual(result['groups']['cc_switch']['total_tps'], 40)
+        self.assertEqual(result['groups']['codex']['average_tps'], 40)
+        self.assertEqual(result['groups']['cc_switch']['average_tps'], 40)
+
+    def test_cross_workload_conflicts_are_excluded_before_grouping(self):
+        duplicate = dict(sample(), runtime='claude', basis='proxy_elapsed')
+        result = project_sources({'a': frame([sample()]), 'b': frame([duplicate])}, 200)
+        self.assertIsNone(result['total_tps'])
+        self.assertTrue(all(group['total_tps'] in (None, 0) for group in result['groups'].values()))
+        self.assertTrue(all(group['status'] == 'partial' for group in result['groups'].values()))
+
     def test_concurrent_total_and_average(self):
         states = {name: frame([sample(name, name, tokens=tps*5)])
                   for name, tps in [('a',60),('b',40),('c',20)]}

@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using OWY.Core;
 using OWY.Hardware;
@@ -6,8 +8,33 @@ using OWY.Hardware;
 static class GpuTests
 {
     static void Check(bool condition,string scenario){if(!condition)throw new InvalidOperationException(scenario);}
+    static void CheckEngineCounters()
+    {
+        (string name,double value,uint status)[] rows=[
+            ("pid_1_luid_a_phys_0_eng_0",20,0),("pid_2_luid_A_phys_0_eng_0",15,1),
+            ("pid_3_luid_a_phys_0_eng_1",30,0),("pid_4_luid_a_phys_0_eng_0",0,0),
+            ("pid_5_luid_b_phys_0_eng_0",0,0),("pid_6_luid_c_phys_0_eng_0",99,2),
+            ("pid_7_luid_c_phys_0_eng_0",double.NaN,0),("pid_8_luid_d_phys_0_eng_1",110,0)];
+        const int address=4096;
+        var buffer=new byte[1024];
+        var items=MemoryMarshal.Cast<byte,Native.CounterItem>(buffer.AsSpan());
+        int offset=rows.Length*Marshal.SizeOf<Native.CounterItem>();
+        for(int i=0;i<rows.Length;i++)
+        {
+            var row=rows[i];
+            items[i]=new(){Name=address+offset,Data=new(){Status=row.status,Value=row.value}};
+            offset+=Encoding.Unicode.GetBytes(row.name+"\0",buffer.AsSpan(offset));
+        }
+        var loads=PdhCounter.ParseGpu(buffer,address,(uint)rows.Length)!;
+        Check(loads.Count==3 && loads["luid_a"]==35 && loads["luid_b"]==0 && loads["luid_d"]==100,
+            "PDH combines processes on the same engine, preserves idle adapters, skips failures and caps the busiest engine");
+        items[4].Name=address+buffer.Length;
+        Check(!PdhCounter.ParseGpu(buffer,address,(uint)rows.Length)!.ContainsKey("luid_b"),"Out-of-buffer GPU name ignored");
+        Check(PdhCounter.ParseGpu(buffer,address,uint.MaxValue) is null,"Truncated GPU array rejected");
+    }
     public static Task Run()
     {
+        CheckEngineCounters();
         GpuAdapter[] devices=[new("amd","AMD Radeon 880M","integrated"),new("nv","NVIDIA GeForce RTX 5070 Laptop GPU","discrete")];
         var idle=GpuSelection.Select(devices,new Dictionary<string,double>{{"amd",5},{"nv",0}},new HashSet<string>{"amd"});
         Check(idle.Kind=="integrated" && !idle.AllowNvidiaSensors && idle.Percent==5,"Idle dGPU selects the iGPU without requesting NVIDIA sensors");

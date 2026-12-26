@@ -1,4 +1,5 @@
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -6,7 +7,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).parent / 'tokenscope'))
 from live_probe import Probe, NativeState
 from live_telemetry import TelemetryState, opaque
-from owy_worker import Meter
+from owy_worker import Meter, WindowsProbe
 
 BASE = 1767225600
 
@@ -18,6 +19,71 @@ def event(kind, stamp, tokens=None, sid='session', response='response'):
 
 
 class ReceiptTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows directory notifications')
+    def test_idle_discovery_and_resume(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / 'sessions'
+            root.mkdir()
+            existing = root / 'old.jsonl'
+            existing.touch()
+            with patch('live_probe.time.time', return_value=BASE):
+                probe = WindowsProbe(dict(collection_profile='codex', codex_home=folder))
+            try:
+                self.assertIn(root, probe._watches)
+                probe.now = BASE+5
+                probe.discover()
+                self.assertEqual(probe.last_discovery, BASE)
+                existing.write_text('{}\n')
+                probe.now += 5
+                probe.discover()
+                self.assertEqual(probe.known[existing][2], existing.stat().st_size)
+                new = root / 'nested' / 'new.jsonl'
+                new.parent.mkdir()
+                new.touch()
+                probe.now += 5
+                probe.discover()
+                self.assertIn(new, probe.tails)
+                probe.now += 60
+                probe.discover()
+                self.assertEqual(probe.last_discovery, probe.now)
+            finally:
+                probe.close()
+            self.assertFalse(probe._watches)
+
+    def test_combined_and_workload_receipts_conserve_tokens(self):
+        meter = Meter(0)
+        raw = dict(version=1, sampled_at=BASE+5, pending_sessions=[],
+                   coverage=dict(status='complete', issues=[]),
+                   samples=[dict(event_key='codex-r', session_key='s1', runtime='codex', provider='OpenAI', model='test',
+                                 output_tokens=300, start=BASE, end=BASE+5, basis='native_window'),
+                            dict(event_key='claude-r', session_key='s2', runtime='claude', provider='test', model='test',
+                                 output_tokens=200, start=BASE, end=BASE+5, basis='proxy_elapsed')],
+                   receipts=[dict(event_key=key, session_key=sid, runtime=runtime, provider='test', model='test',
+                                  output_tokens=count, received_at=BASE+5, basis=basis)
+                             for key,sid,runtime,count,basis in [('codex-r','s1','codex',300,'native_log'),
+                                                               ('claude-r','s2','claude',200,'proxy_elapsed')]])
+        first = meter.frame(raw, 5, BASE+5)
+        self.assertEqual(first['total_tps'], 100)
+        self.assertEqual(first['average_tps'], 50)
+        self.assertEqual(first['groups']['cc_switch']['total_tps'], 40)
+        self.assertEqual(first['pace_300_tokens'], 500)
+        self.assertEqual(sum(group['pace_300_tokens'] for group in first['groups'].values()), 500)
+        raw['sampled_at'] = BASE+6
+        second = meter.frame(raw, 6, BASE+6)
+        burst = next(row for row in second['receipt_changes'] if row['output_tokens'])
+        self.assertEqual(burst['codex_tokens'], 300)
+        self.assertEqual(burst['cc_switch_tokens'], 200)
+        self.assertEqual(burst['observed_groups'], 3)
+        for row in second['receipt_changes']:
+            self.assertEqual(row['output_tokens'], row['codex_tokens']+row['cc_switch_tokens'])
+        raw['sampled_at'] = BASE+7
+        raw['receipts'] = [raw['receipts'][1]]
+        raw['authoritative_sessions'] = ['s1']
+        correction = meter.frame(raw, 7, BASE+7)
+        revised = next(row for row in correction['receipt_changes'] if row['second'] == BASE+5)
+        self.assertEqual((revised['output_tokens'], revised['codex_tokens'], revised['cc_switch_tokens']),
+                         (200, 0, 200))
+
     def test_untimed_and_late_receipts_affect_pace_without_invented_generation_rate(self):
         for start, finish, received in ((None, 5, 6), (1, 5, 12)):
             with self.subTest(start=start):

@@ -1,1 +1,6 @@
-<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="../OWY.Core/OWY.Core.csproj" /></ItemGroup></Project>
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../OWY.Core/OWY.Core.csproj" />
+    <InternalsVisibleTo Include="OWY.Core.Tests" />
+  </ItemGroup>
+</Project>

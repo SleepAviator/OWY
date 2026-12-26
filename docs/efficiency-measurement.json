@@ -1,22 +1,23 @@
 {
-  "version": 1,
-  "measured_on": "2026-10-10",
+  "version": 2,
+  "measured_on": "2026-12-26",
   "hardware": "Razer Blade 14 (2025), Ryzen AI 9 365, 20 logical processors",
-  "build": "direct-sensors",
-  "method": "Settled process CPU-time deltas and working sets, popup closed, unlocked desktop, AC power",
-  "duration_seconds": 20.0117976,
-  "ui_one_logical_core_percent": 0.7027104851390262,
-  "worker_one_logical_core_percent": 0.546552599552576,
-  "combined_one_logical_core_percent": 1.2492630846916022,
-  "combined_total_cpu_capacity_percent": 0.06246315423458011,
-  "combined_working_set_bytes": 159674368,
+  "build": "Two-row Windows x64 monitor with explicit byte units",
+  "method": "Elapsed process CPU time divided by elapsed wall time. Six consecutive blocks, desktop active, popup closed, on AC. Combined working set is a time-weighted mean.",
+  "duration_seconds": 60.5298,
+  "ui_one_logical_core_percent": 0.490461,
+  "worker_one_logical_core_percent": 0.129069,
+  "combined_one_logical_core_percent": 0.619529,
+  "combined_total_cpu_capacity_percent": 0.030976,
+  "combined_working_set_bytes": 209232321,
   "single_logical_core_target_percent": 1.0,
-  "target_met_in_this_sample": false,
+  "target_met_in_this_sample": true,
   "added_electrical_watts": null,
   "battery_life_change_percent": null,
   "limitations": [
-    "Short resource sample, not an electrical-power measurement",
-    "Not a matched previous-build comparison",
-    "Does not establish physical GPU sleep or battery-life savings"
+    "One short run with changing background activity",
+    "Excludes launch and work charged to other processes",
+    "No matched power or battery-runtime measurement",
+    "Physical GPU sleep was not measured"
   ]
 }

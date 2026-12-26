@@ -1,129 +1,102 @@
+<img align="right" src="assets/owy-owl.png" width="88" alt="OWY pixel owl">
+
 # OWY — Owl's Watching You
 
-<img src="assets/owy-owl.png" alt="OWY white pixel owl" width="112">
+OWY puts network traffic, AI output speed and power beside the Windows 11 system tray. It tracks **Codex and Claude Code / CC-Switch on this PC**. The monitor runs locally without an OWY account.
 
-A native Windows 11 taskbar monitor for hardware readings and **local Codex
-output**. Two compact rows sit beside the system tray: upload/download on the
-left, Codex t/s and available power on the right. Click to open the WinUI popup.
+![Two-row taskbar example. Upload 14 KB/s and download 3.2 MB/s above 48 tokens per second and 26 watts.](docs/taskbar.svg)
 
-**Tested on Razer Blade 14 (2025), RZ09-0530**, with Ryzen AI 9 365, Radeon 880M
-and NVIDIA GeForce RTX 5070 Laptop GPU. Other laptops with Ryzen CPUs and NVIDIA
-GPUs may work through the same Windows/driver interfaces; they are not yet
-validated. Unsupported readings stay unavailable.
+**↑ Upload · ↓ Download** — Uppercase **B** means bytes. The taskbar switches among `B`, `KB`, `MB` and `GB` using decimal units per second. When space is tight and both rates use the same unit, OWY can show it once, as in `↑140 ↓320 KB`. The popup spells out both rates in full.
 
-## Interface
+**t/s · W** — The lower row pairs the estimated output rate across contributing sessions with rounded watts. The popup gives the power source and more precision. On AC, component watts can be substantially lower than whole-system consumption.
 
-These are native WinUI light-theme captures made with `--demo`. Every reading is fictional;
-no real session, account or sensor data is shown. The second image expands
-**Sensor details** inside the same popup.
+## Inside the popup
 
-| Compact popup | Sensor details expanded |
+Click the readings or the owl tray icon. **Combined** shows both workloads. Hover over it or choose **By source** to see the split. In this example, Codex contributes 36 t/s and CC-Switch contributes 12 t/s, giving 48 t/s across three sessions.
+
+| Combined | By source |
 | --- | --- |
-| ![Native OWY popup with fictional readings](docs/preview-collapsed.png) | ![Native OWY popup with fictional sensor details expanded](docs/preview-expanded.png) |
+| ![Combined popup with three active sessions, the received output chart and hardware readings](docs/preview-collapsed.png) | ![Stacked Codex and CC-Switch charts with generation, per-session and five-minute rates](docs/preview-sources.png) |
 
-- Taskbar light/dark appearance, popup theme and high-contrast preferences are
-  handled separately. Placement adapts to Explorer restart and scaling; unsafe
-  placement retains tray access and reports the problem.
-- Live total, average per contributing session, session count and five-minute
-  received-output pace. Narrow bar charts have immediate hover readouts.
-- Ten history ranges, from **10 minutes to 28 days**. Live headings keep updating
-  independently of the selected chart range.
-- CPU, RAM, network, storage, battery and available GPU/device sensors. Detailed
-  hardware polling starts when Sensor details is expanded.
-- Show/hide taskbar readings, choose network/watts, and optional launch at
-  sign-in. Sign-in launch defaults off.
+<details>
+<summary><strong>See the expanded sensor details</strong></summary>
+
+![Expanded WinUI popup with processor and graphics temperatures, fan speeds, storage and battery details](docs/preview-expanded.png)
+
+</details>
+
+The taskbar illustration and all three native WinUI screenshots use fictional readings. The screenshots come from `--demo` and include scrollable content.
+
+- **Choose a range** from 10 minutes to 28 days. One selector controls the combined and per-source charts. Hover over a bar for its interval, token count and rate. Live headings keep updating independently.
+- **Expand Sessions** for contributing models and providers. Routed Codex stays under Codex. Claude and other supported proxy traffic appear under CC-Switch.
+- **Expand Sensor details** for available temperatures, frequencies, fan speeds and device health. Settings let you hide the strip, network rates or watts, and enable launch at sign-in. It defaults off.
+- **Close the popup** to keep monitoring. **Stop and quit** flushes pending history and closes the worker.
+
+OWY uses its own window and measures free space before drawing. It keeps the strip to two rows and leaves Windows buttons accessible. If there's too little room, the tray icon still opens the popup. The strip follows the taskbar theme and the popup follows the app theme. Both respect high contrast.
+
+## Reading the token numbers
+
+| Reading | Calculation |
+| --- | --- |
+| **Generation · 5 s** | Spread each response's output evenly across its recorded generation interval. Sum the portion overlapping the last five seconds and divide by five. |
+| **Per session · 5 s** | Divide that generation total by the number of sessions contributing to the same window. |
+| **Received · 5 min** | Divide the deduplicated output reported in the last 300 seconds by 300, including idle time. |
+| **Received output** | Each bar uses reported output divided by the interval length. The count above the chart covers the selected range. |
+
+A client can report a response in one batch after generation ends. That can produce a tall receipt bar while the live generation reading is low. Completed bars refresh every five seconds. The five-minute average includes the current partial second. A gap means observations were missing. An observed idle interval shows zero.
+
+Input and cache tokens are excluded. Reasoning already included in output counts once. OWY excludes tool waits when the log supplies boundaries and checks for duplicate responses, copied logs and inherited subagent history.
 
 ## Sensors and compatibility
 
-| Reading | Source | Verified scope |
-| --- | --- | --- |
-| CPU load, RAM usage, network/disk activity, battery status | Windows APIs | Tested Windows 11 machine |
-| CPU/APU power, temperature and available clocks; iGPU/NPU details | Installed AMD driver interfaces | Tested Ryzen AI 9 365/driver combination |
-| NVIDIA board watts, temperature, clocks, utilization | Installed NVIDIA driver, NVML | Tested RTX 5070 Laptop GPU |
-| NVIDIA memory temperature and voltage | Read-only NVAPI getters | Tested RTX 50 layout; driver-dependent |
-| Chassis fan RPM | Direct USB HID getter | Blade 14 (2025), supported device identity only |
-| NVMe temperature/health; detailed battery readings | Windows storage/battery device queries | Only where the device supplies valid values |
+Tested on **Razer Blade 14 (2025), RZ09-0530**, with Ryzen AI 9 365, Radeon 880M and GeForce RTX 5070 Laptop GPU. Other Ryzen and NVIDIA laptops may expose some of the same sensors. Availability depends on the hardware and installed drivers.
 
-OWY installs no GPU driver, needs no Synapse service, changes no fan settings and
-injects no code into Explorer. The fan getter is model-specific, not a generic
-promise for every Razer laptop. Access denial and unsupported devices are
-reported explicitly; OWY does not request elevation automatically.
+| Reading | Source |
+| --- | --- |
+| CPU load, RAM usage, Ethernet and Wi-Fi rates, disk activity and battery status | Windows APIs |
+| APU power, temperature, available clocks, integrated graphics and NPU details | Installed AMD driver |
+| NVIDIA board power, temperature, clocks and utilization | NVML, with recent Windows evidence of GPU activity |
+| NVIDIA memory temperature and voltage | Read-only NVAPI calls on supported drivers |
+| Chassis fan speed | Read-only USB HID query for the supported Blade model |
+| NVMe temperature and health, detailed battery readings | Windows storage and battery device queries |
 
-On battery, a valid discharge reading can represent battery-derived system
-power. On AC, **APU+dGPU W** is a component subtotal: CPU/iGPU package power plus
-an active discrete GPU, counted once. Integrated-only operation can show the
-**APU W** subtotal. These exclude unmeasured display, RAM,
-storage, fans and conversion losses. Charging rate is never substituted for
-system power. Missing sensors show `— W`.
+A valid battery discharge reading takes priority. Otherwise OWY uses the measured AMD package and active NVIDIA board when available. It avoids counting integrated graphics twice. Component power excludes uncovered loads such as the screen, fans and power conversion. Charging rate never substitutes for consumption. Missing power shows `— W`.
 
-NVIDIA calls require recent Windows evidence of activity. Integrated-only
-operation skips NVIDIA initialization and requests; OS activity counters are
-not a guarantee of the GPU's physical sleep state.
+OWY installs no GPU drivers, requires no Synapse service and changes no fan settings. It skips NVIDIA sensor calls without recent evidence of activity. Windows activity counters alone cannot establish physical GPU sleep.
 
-## Low-overhead collection
+## CPU and storage
 
-![Sampling policy and measured CPU cost](docs/efficiency.svg)
+![OWY sampling cadence, journal writes and the measured app and worker CPU share](docs/efficiency.svg)
 
-Background accounting/collection uses **EcoQoS**; UI scheduling stays normal.
-Recent samples stay in bounded RAM. Numeric minute aggregates are appended to
-daily journals every **15 minutes and on clean quit**, retained for 28 days.
-There is no database cache and no one-second disk export.
+In a **60.53-second** run on AC with the popup closed, OWY used **0.62% of one logical core**. The app and token worker together averaged **199.5 MiB** of working memory. This is a short resource sample. Power draw and battery-life impact remain unmeasured. See the [aggregate measurements](docs/efficiency-measurement.json).
 
-The diagram's CPU figures come from a short, settled **20.01-second** sample
-with the popup closed on AC: UI + worker used **1.25% of one logical core**
-(about **0.062% of total 20-thread capacity**), with **152.3 MiB** combined
-working set. This sample slightly exceeded the original 1% single-core target.
-It does **not** establish added electrical watts, battery-life savings or GPU
-sleep. See the [sanitized measurements](docs/efficiency-measurement.json).
+Background collection uses EcoQoS. The worker watches for file changes and reconciles the log folders every minute. It falls back to five-second discovery if notifications are unavailable. Active log tails still refresh every second. OWY reuses GPU counter buffers and skips component power queries when the popup is closed and valid battery discharge is available.
 
-## What t/s means
-
-**Generation total** estimates reported generated output uniformly over valid
-response intervals, then sums the part overlapping the last five seconds and
-divides by five. **Avg / session** divides that total by the number of sessions
-contributing to that window. Input/cache tokens are excluded; reasoning already
-included in output is counted once. Tool/idle gaps are excluded when boundaries
-establish them. These are passive estimates, not measured streamed-token speed.
-
-**5 min received** = deduplicated reported output received in the trailing
-300 seconds ÷ 300, including idle time. Received-output bars use the same
-counter, divided by each bar's interval duration. Reports can arrive late or in
-batches. Completed chart intervals can lag the live average's current partial
-second; charts refresh every five seconds. Missing observations remain gaps,
-not idle zero. Copied logs, repeated cumulative reports and inherited subagent
-history do not become new output.
+The last ten minutes of detailed readings stay in RAM. OWY appends numeric minute summaries to daily files every 15 minutes and on clean quit, keeping 28 days. History uses no database or one-second exports.
 
 ## Privacy
 
-OWY monitors **this computer's Codex sessions only**. Native logs are read
-incrementally. Desktop side chats can use a local OTLP HTTP receiver at
-`127.0.0.1:4319/v1/logs`; port conflicts show a coverage warning. The optional
-settings action backs up Codex configuration, merges exporter settings and
-keeps `log_user_prompt = false`. Restart Codex yourself after saving your work.
-OWY never closes chats or changes provider routing.
+OWY reads local session logs incrementally and opens the existing CC-Switch database read-only for recent proxy records. Session labels can include provider and model names. The numeric history excludes prompts, responses and credentials.
 
-No OWY upload service, external analytics, prompt export or account login is
-included. Worker snapshots and history contain numeric readings/coverage;
-raw messages and credentials are not journaled. OWY settings/history live in
-`%LOCALAPPDATA%\OWY`; Codex configuration/backups remain local. Diagnostic error
-files may contain local paths: review them before sharing. Build/bootstrap
-downloads the pinned runtimes and NuGet dependencies.
+Codex desktop side chats can report usage to `127.0.0.1:4319/v1/logs`. The optional setup backs up the Codex configuration, merges the local exporter settings and keeps `log_user_prompt = false`. Restart Codex after saving your work. A port conflict produces a coverage warning. OWY leaves provider routing alone.
+
+OWY has no upload service or external analytics. Settings and history live in `%LOCALAPPDATA%\OWY`. Diagnostic files may include local paths. Review them before sharing. The build downloads pinned dependencies.
 
 ## Build and try
 
-Windows x64 is required. Versions are pinned: .NET SDK **10.0.401**, Windows App
-SDK **2.5.1**, Python **3.13.9**. From the source folder in PowerShell:
+Windows x64 is required. The pinned versions are .NET SDK **10.0.401**, Windows App
+SDK **2.5.1**, Python **3.13.9**. Run these commands in PowerShell from the source folder.
 
 ```powershell
 .\scripts\bootstrap.ps1
 .\scripts\build.ps1
-# Review bundled runtime terms before installing or running the binaries:
+# Review bundled runtime terms before installing or running the binaries
 .\scripts\install.ps1 -ShowThirdPartyTerms
 .\scripts\install.ps1 -VerifyOnly
 .\artifacts\package\OWY.exe --demo
-# Optional fictional native screenshots:
+# Export the combined, expanded and by-source views with fictional readings
 .\artifacts\package\OWY.exe --demo --screenshots "$PWD\artifacts\preview"
-# Normal local monitor:
+# Start the local monitor
 .\artifacts\package\OWY.exe --show
 ```
 
@@ -144,11 +117,10 @@ tests, build scripts, lockfiles, artwork and documentation, plus a source hash
 in `release-info.json`. Keep the archive and licence files with any binary
 redistribution. The archive can be extracted and rebuilt without Git; pinned
 SDK/runtime dependencies are downloaded separately under their own terms.
-Use `build.ps1 -OutputDirectory <new-folder>` for another build; existing
-nonempty output directories are preserved. Checksums detect changed files;
-they are not a publisher signature.
+Use `build.ps1 -OutputDirectory <new-folder>` for another build. Existing
+nonempty output directories are preserved. Checksums detect changed files. The build is unsigned.
 
-The build runs the C# regressions. Python worker regressions can also be run:
+The build runs the C# regressions. Run the Python worker tests separately.
 
 ```powershell
 .\.tools\python3139\python.exe -B -m unittest discover -s worker -p "test_*.py"
@@ -163,14 +135,14 @@ Release packaging checks run independently with `tests/ReleasePackaging.Tests.ps
 OWY-specific code is **AGPL-3.0-only with a narrow Windows runtime linking
 exception**. Free personal and commercial use is allowed under those terms.
 Covered redistribution and qualifying modified network deployments carry
-source-sharing duties; private use alone does not require publication.
+source-sharing duties. Private use alone does not require publication.
 Imported TokenScope collectors remain MIT. See [LICENSING.md](LICENSING.md),
 [LICENSE](LICENSE), [LICENSE-EXCEPTION](LICENSE-EXCEPTION) and
 [third-party notices](THIRD_PARTY_NOTICES.md).
 
 For a separately negotiated paid licence that permits keeping covered source
 closed, contact [SleepAviator](https://github.com/SleepAviator). An executed
-agreement is required; third-party obligations remain in effect.
+agreement is required. Third-party obligations remain in effect.
 
 OWY is independent and is not endorsed by Razer, AMD, NVIDIA, Microsoft or
 OpenAI. Product names identify compatibility. See the

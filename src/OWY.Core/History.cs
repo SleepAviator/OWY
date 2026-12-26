@@ -7,7 +7,10 @@ public sealed record FineSample(long Second, double? TotalTps, double? AverageTp
     double? Memory, double? Upload, double? Download, double? SystemWatts, bool RateCovered);
 public sealed record MinuteRecord(int Version,long Minute,int Samples,int RateSamples,double RateSum,double AverageSum,
     int AverageSamples,long OutputTokens,int ObservedSeconds,int PartialSeconds,double CpuSum,int CpuSamples,
-    double MemorySum,int MemorySamples,double UploadSum,double DownloadSum,int NetworkSamples,double WattsSum,int WattsSamples);
+    double MemorySum,int MemorySamples,double UploadSum,double DownloadSum,int NetworkSamples,double WattsSum,int WattsSamples)
+{
+    public bool WorkloadsTracked {get;init;}
+}
 public sealed record ChartBin(long Start,long End,double? TotalTps,double? AverageTps,long OutputTokens,double RateCoverage,double ReceiptCoverage,double ReceiptObservedCoverage=0)
 {
     // A known receipt remains visible under partial coverage. Missing receipt
@@ -57,6 +60,13 @@ public sealed class History : IDisposable
             }
         }
     }
+    public void ImportCodexLegacy(History source)
+    {
+        // Before this feature OWY's entire journal was Codex-only. Mixed new
+        // minutes have an explicit marker and can never be relabelled Codex.
+        foreach(var entry in source.minutes)
+            if(!entry.Value.WorkloadsTracked && !minutes.ContainsKey(entry.Key))minutes[entry.Key]=entry.Value;
+    }
     static MinuteRecord Empty(long minute)=>new(1,minute,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0);
     static bool Valid(MinuteRecord r)=>r.Version==1 && r.Minute>=0 && r.Minute%60==0 && r.Samples is >=0 and <=60 && r.OutputTokens>=0
         && new[]{r.RateSamples,r.AverageSamples,r.CpuSamples,r.MemorySamples,r.NetworkSamples,r.WattsSamples}.All(n=>n>=0 && n<=r.Samples)
@@ -75,7 +85,8 @@ public sealed class History : IDisposable
             var row=minutes.GetValueOrDefault(m)??Empty(m);
             minutes[m]=row with{OutputTokens=Math.Max(0,row.OutputTokens+receipt.OutputTokens-(old?.OutputTokens??0)),
                 ObservedSeconds=Math.Clamp(row.ObservedSeconds+(receipt.Observed?1:0)-(old?.Observed==true?1:0),0,60),
-                PartialSeconds=Math.Clamp(row.PartialSeconds+(receipt.Partial?1:0)-(old?.Partial==true?1:0),0,60)};
+                PartialSeconds=Math.Clamp(row.PartialSeconds+(receipt.Partial?1:0)-(old?.Partial==true?1:0),0,60),
+                WorkloadsTracked=row.WorkloadsTracked || value.Codex.Groups.Count>0};
             dirty.Add(m);
         }
         if(second>lastSecond)
@@ -84,6 +95,7 @@ public sealed class History : IDisposable
             bool fresh=second-c.SampledAt is >=-1 and <3 && c.Coverage is "complete" or "partial";
             double? total=fresh?c.TotalTps:null,avg=fresh?c.AverageTps:null;
             var row=minutes.GetValueOrDefault(minute)??Empty(minute);
+            if(c.Groups.Count>0)row=row with{WorkloadsTracked=true};
             if(row.Samples<60)
                 minutes[minute]=row with{Samples=row.Samples+1,RateSamples=row.RateSamples+(total.HasValue?1:0),
                     RateSum=row.RateSum+(total??0),AverageSum=row.AverageSum+(avg??0),AverageSamples=row.AverageSamples+(avg.HasValue?1:0),
@@ -92,11 +104,22 @@ public sealed class History : IDisposable
                     UploadSum=row.UploadSum+(h.UploadBytesPerSecond??0),DownloadSum=row.DownloadSum+(h.DownloadBytesPerSecond??0),NetworkSamples=row.NetworkSamples+(h.UploadBytesPerSecond.HasValue?1:0),
                     WattsSum=row.WattsSum+(h.SystemWatts??0),WattsSamples=row.WattsSamples+(h.SystemWatts.HasValue?1:0)};
             fine[second]=new(second,total,avg,h.CpuPercent,h.MemoryPercent,h.UploadBytesPerSecond,h.DownloadBytesPerSecond,h.SystemWatts,c.Coverage=="complete" && total.HasValue);
+            // Hardware and token frames share the same clock. Expire one slot
+            // per tick, only scanning the retained window after a time jump.
+            if(second==lastSecond+1)
+            {
+                fine.Remove(second-601);
+                receipts.Remove(second-601);
+            }
+            else
+            {
+                foreach(long old in fine.Keys.TakeWhile(x=>x<second-600).ToArray())fine.Remove(old);
+                foreach(long old in receipts.Keys.Where(x=>x<second-600).ToArray())receipts.Remove(old);
+            }
+            if(second%60==1 || second!=lastSecond+1)
+                foreach(long old in minutes.Keys.TakeWhile(x=>x<second-28*86400).ToArray()){minutes.Remove(old);dirty.Remove(old);}
             dirty.Add(minute);lastSecond=second;
         }
-        foreach(long old in fine.Keys.TakeWhile(x=>x<second-600).ToArray())fine.Remove(old);
-        foreach(long old in receipts.Keys.Where(x=>x<second-600).ToArray())receipts.Remove(old);
-        foreach(long old in minutes.Keys.TakeWhile(x=>x<second-28*86400).ToArray()){minutes.Remove(old);dirty.Remove(old);}
         if(value.SampledAt-lastFlush>=TimeSpan.FromMinutes(15))Flush(value.SampledAt,false);
     }
     public HistoryView View(int range,DateTimeOffset now,int count=120)
@@ -119,13 +142,29 @@ public sealed class History : IDisposable
                 outputs[i]+=output*weight;observations[i]+=covered*weight;receiptObserved[i]+=observed*weight;
             }
         }
-        bool detailed=range==600 && fine.Count>0;long first=detailed?fine.Keys.Min():long.MaxValue;
-        var fineGroups=detailed?fine.Values.GroupBy(x=>x.Second/60*60).ToDictionary(x=>x.Key,x=>x.ToArray()):[];
-        var receiptGroups=detailed?receipts.Values.GroupBy(x=>x.Second/60*60).ToDictionary(x=>x.Key,x=>x.ToArray()):[];
-        foreach(var m in minutes.Values.Where(x=>x.Minute+60>start && x.Minute<end))
+        bool detailed=range==600 && fine.Count>0;long first=detailed?fine.First().Key:long.MaxValue;
+        var fineGroups=detailed && first>start?fine.Values.GroupBy(x=>x.Second/60*60).ToDictionary(x=>x.Key,x=>x.ToArray()):[];
+        var receiptGroups=detailed && first>start?receipts.Values.GroupBy(x=>x.Second/60*60).ToDictionary(x=>x.Key,x=>x.ToArray()):[];
+        // A short visible chart should not walk four weeks of journal records.
+        // Only look up the old prefix when fine samples cover the rest.
+        IEnumerable<MinuteRecord> OlderMinutes()
+        {
+            long until=Math.Min(first,end);
+            if(until<=start)yield break;
+            if((until-start)/60<minutes.Count)
+            {
+                for(long key=start/60*60;key<until;key+=60)
+                    if(minutes.TryGetValue(key,out var record))yield return record;
+            }
+            else
+            {
+                foreach(var record in minutes.Values)
+                    if(record.Minute+60>start && record.Minute<until)yield return record;
+            }
+        }
+        foreach(var m in OlderMinutes())
         {
             if(!detailed){Allocate(m.Minute,m.Minute+60,m.RateSum,m.AverageSum,m.RateSamples,m.AverageSamples,m.OutputTokens,Math.Max(0,m.ObservedSeconds-m.PartialSeconds),m.ObservedSeconds);continue;}
-            if(m.Minute>=first)continue;
             var fs=fineGroups.GetValueOrDefault(m.Minute)??[];var rs=receiptGroups.GetValueOrDefault(m.Minute)??[];
             long right=Math.Min(first,m.Minute+60);
             Allocate(m.Minute,right,Math.Max(0,m.RateSum-fs.Sum(x=>x.TotalTps??0)),Math.Max(0,m.AverageSum-fs.Sum(x=>x.AverageTps??0)),

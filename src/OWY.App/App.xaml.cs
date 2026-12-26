@@ -60,7 +60,9 @@ public partial class App : Application
                     updates++;
                     var value=engine.Latest;var c=value.Codex;var h=value.Hardware;
                     bool fresh=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()/1000.0-c.SampledAt<3;
-                    strip.Update("↑ "+Display.Bytes(h.UploadBytesPerSecond),"↓ "+Display.Bytes(h.DownloadBytesPerSecond),Display.Rate(fresh?c.TotalTps:null),Display.Power(h));
+                    strip.Update(Display.Network(h.UploadBytesPerSecond,h.DownloadBytesPerSecond),
+                        Display.Rate(fresh?c.TotalTps:null),Display.Power(h),
+                        Display.Network(h.UploadBytesPerSecond,h.DownloadBytesPerSecond,narrow:true));
                     window?.Refresh();
                 });
             };
@@ -89,7 +91,6 @@ public partial class App : Application
                 output=Path.GetFullPath(args[at+1]);Directory.CreateDirectory(output);
             }
             var now=DateTimeOffset.UtcNow;
-            PreviewData.SeedHistory(Path.Combine(data,"history"),now);
             engine=new(Path.Combine(data,"history"));
             await engine.Publish(PreviewData.Codex(now));await engine.Publish(PreviewData.Hardware(now));
             await engine.View(600,120); // Wait for accounting before opening the native controls.
@@ -100,6 +101,7 @@ public partial class App : Application
                 await Task.Delay(300);
                 await window.ExportPreviewAsync(Path.Combine(output,"preview-collapsed.png"),expanded:false);
                 await window.ExportPreviewAsync(Path.Combine(output,"preview-expanded.png"),expanded:true);
+                await window.ExportSourcesAsync(Path.Combine(output,"preview-sources.png"));
                 File.WriteAllText(Path.Combine(output,"preview-status.json"),System.Text.Json.JsonSerializer.Serialize(new{version=1,fictional=true,sensors_started=false,codex_started=false,window=window.Diagnostics},Protocol.Json));
                 await QuitPreview();
             }
@@ -149,6 +151,6 @@ public partial class App : Application
             File.WriteAllText(Path.Combine(data,"last-run.json"),System.Text.Json.JsonSerializer.Serialize(status,Protocol.Json));
         }
         catch(Exception ex){File.WriteAllText(Path.Combine(data,"shutdown-error.txt"),ex.ToString());}
-        finally{strip?.Dispose();window?.CloseForQuit();mutex?.Dispose();Exit();}
+        finally{strip?.Dispose();window?.CloseForQuit();mutex?.Dispose();Exit();TaskbarHost.EndLoop();}
     }
 }

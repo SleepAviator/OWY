@@ -1,71 +1,99 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using OWY.Core;
 
 namespace OWY.App;
 
-// A reusable readout follows the selected bar immediately. A refresh replaces
-// data, not the pointer target or the hover control.
 public sealed class BarChart : Grid
 {
-    readonly Canvas plot=new(){Height=112,Background=new SolidColorBrush(Microsoft.UI.Colors.Transparent)};
-    readonly TextBlock readout=new(){FontSize=12,Opacity=.8,MinHeight=20,Text=" "};
-    readonly List<Rectangle> shapes=[];
-    readonly Rectangle cursor=new(){Width=1,Fill=new SolidColorBrush(Microsoft.UI.Colors.White),IsHitTestVisible=false};
-    ChartBin[] bins=[];bool tokenChart;int selected=-1;double pointerX;
-    public int DesiredCount=>Math.Clamp((int)Math.Floor(Math.Max(360,plot.ActualWidth)/3),120,600);
-    public int HoverIndex=>selected;
-    public long UpdateCount {get;private set;}
-    public string Readout=>readout.Text;
-    public BarChart(bool tokens)
+    readonly Canvas plot=new() { Height=86, Background=new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+    readonly TextBlock readout=WorkloadPanel.Caption();
+    readonly TextBlock empty=WorkloadPanel.Caption("Waiting for history");
+    readonly List<Rectangle> bars=[];
+    readonly Rectangle cursor=new() { Width=2, IsHitTestVisible=false, Visibility=Visibility.Collapsed };
+    ChartBin[] bins=[];
+    double pointerX, peak;
+    string summary=" ";
+    public int DesiredCount => Math.Clamp((int)Math.Round(plot.ActualWidth>0?plot.ActualWidth/3:144),1,600);
+    public int HoverIndex { get; private set; }=-1;
+    public long UpdateCount { get; private set; }
+
+    public BarChart()
     {
-        tokenChart=tokens;
-        RowDefinitions.Add(new(){Height=GridLength.Auto});RowDefinitions.Add(new(){Height=GridLength.Auto});
-        Children.Add(plot);SetRow(readout,1);Children.Add(readout);
-        plot.PointerMoved+=Moved;plot.PointerExited+=(_,_)=>{selected=-1;readout.Text=" ";cursor.Visibility=Visibility.Collapsed;};
+        RowDefinitions.Add(new() { Height=GridLength.Auto });
+        RowDefinitions.Add(new() { Height=GridLength.Auto });
+        Children.Add(plot);
+        empty.HorizontalAlignment=HorizontalAlignment.Center;
+        empty.VerticalAlignment=VerticalAlignment.Center;
+        empty.IsHitTestVisible=false;
+        Children.Add(empty);
+        readout.Margin=new(0,5,0,0);
+        SetRow(readout,1);
+        Children.Add(readout);
+        cursor.Style=(Style)Application.Current.Resources["OWYCursor"];
+        cursor.Height=plot.Height;
+        Canvas.SetZIndex(cursor,2);
+        plot.Children.Add(cursor);
+        plot.PointerMoved+=(_,e)=>Hover(e.GetCurrentPoint(plot).Position.X);
+        plot.PointerExited+=(_,_)=>{HoverIndex=-1;readout.Text=summary;cursor.Visibility=Visibility.Collapsed;};
         plot.SizeChanged+=(_,_)=>Draw();
-        ActualThemeChanged+=(_,_)=>Draw();
     }
-    SolidColorBrush Accent=>new((Windows.UI.Color)Application.Current.Resources["SystemAccentColor"]);
-    public void Update(ChartBin[] values){UpdateCount++;bins=values;Draw();if(selected>=0)Hover(pointerX);}
-    void Moved(object sender,PointerRoutedEventArgs e)=>Hover(e.GetCurrentPoint(plot).Position.X);
-    void Hover(double x)
+
+    public void Update(HistoryView history)
     {
-        if(bins.Length==0 || plot.ActualWidth<=0)return;pointerX=x;
-        selected=Math.Clamp((int)(x/plot.ActualWidth*bins.Length),0,bins.Length-1);
-        var b=bins[selected];string time=DateTimeOffset.FromUnixTimeSeconds(b.Start).ToLocalTime().ToString("MMM d HH:mm:ss");
-        string value=tokenChart?(b.ReceivedTps.HasValue?Display.Tokens(b.OutputTokens)+" received":"— received"):Display.Rate(b.ReceivedTps);
-        readout.Text=$"{time}   "+value+
-            $" · {b.End-b.Start}s"+(b.ReceiptCoverage<1?" · partial":"");
-        cursor.Height=plot.Height;cursor.Visibility=Visibility.Visible;Canvas.SetLeft(cursor,selected*plot.ActualWidth/bins.Length);
+        UpdateCount++;
+        bins=history.Bins;
+        peak=bins.Max(b=>b.ReceivedTps??0);
+        bool observed=bins.Any(b=>b.ReceivedTps.HasValue);
+        empty.Text=observed?"No output received":"No observations";
+        empty.Visibility=peak>0?Visibility.Collapsed:Visibility.Visible;
+        string format=history.RangeSeconds>=86400?"MMM d HH:mm":"HH:mm";
+        string Time(long t)=>DateTimeOffset.FromUnixTimeSeconds(t).ToLocalTime().ToString(format);
+        summary=$"{Time(bins[0].Start)} – {Time(bins[^1].End)}"+
+            (observed?$"   ·   Peak {Display.Rate(peak)}":"")+$"   ·   {history.Coverage:P0} covered";
+        if(HoverIndex<0)readout.Text=summary;
+        Draw();
     }
+
+    void Hover(double x, bool force=false)
+    {
+        if(bins.Length==0 || plot.ActualWidth<=0)return;
+        pointerX=x;
+        int index=Math.Clamp((int)(x/plot.ActualWidth*bins.Length),0,bins.Length-1);
+        if(!force && index==HoverIndex)return;
+        HoverIndex=index;
+        readout.Text=Display.ReceiptInterval(bins[index]);
+        cursor.Visibility=Visibility.Visible;
+        Canvas.SetLeft(cursor,Math.Max(0,(index+.5)*plot.ActualWidth/bins.Length-1));
+    }
+
     void Draw()
     {
         if(bins.Length==0 || plot.ActualWidth<=0)return;
-        while(shapes.Count<bins.Length)
-        {
-            var bar=new Rectangle{IsHitTestVisible=false};
-            plot.Children.Add(bar);shapes.Add(bar);
-        }
-        if(!plot.Children.Contains(cursor))plot.Children.Add(cursor);
-        Canvas.SetZIndex(cursor,2);
         double width=plot.ActualWidth/bins.Length;
-        double max=Math.Max(1,bins.Max(b=>tokenChart?b.OutputTokens:b.ReceivedTps??0));
-        var accent=Accent;
-        for(int i=0;i<shapes.Count;i++)
+        while(bars.Count<bins.Length)
         {
-            var bar=shapes[i];bar.Visibility=i<bins.Length?Visibility.Visible:Visibility.Collapsed;
-            if(i>=bins.Length)continue;var b=bins[i];
-            bool observed=b.ReceivedTps.HasValue;
-            double value=tokenChart?b.OutputTokens:b.ReceivedTps??0;
-            bar.Width=width;bar.Height=observed?Math.Max(value>0?1:0,value/max*(plot.Height-2)):0;
-            bar.Fill=accent;bar.Opacity=observed?1:.2;
-            Canvas.SetLeft(bar,i*width);Canvas.SetTop(bar,plot.Height-bar.Height);
+            var bar=new Rectangle { IsHitTestVisible=false, Style=(Style)Application.Current.Resources["OWYBar"] };
+            plot.Children.Add(bar);
+            bars.Add(bar);
         }
-        cursor.Fill=new SolidColorBrush(ActualTheme==ElementTheme.Dark?Microsoft.UI.Colors.White:Microsoft.UI.Colors.Black);
-        if(selected<0)cursor.Visibility=Visibility.Collapsed;
+        for(int i=0;i<bars.Count;i++)
+        {
+            var bar=bars[i];
+            double rate=i<bins.Length?bins[i].ReceivedTps??0:0;
+            if(rate<=0)
+            {
+                if(bar.Visibility!=Visibility.Collapsed)bar.Visibility=Visibility.Collapsed;
+                continue;
+            }
+            double height=Math.Max(1,rate/peak*(plot.Height-2));
+            if(bar.Visibility!=Visibility.Visible)bar.Visibility=Visibility.Visible;
+            if(bar.Width!=width)bar.Width=width;
+            if(Canvas.GetLeft(bar)!=i*width)Canvas.SetLeft(bar,i*width);
+            if(bar.Height!=height){bar.Height=height;Canvas.SetTop(bar,plot.Height-height);}
+        }
+        if(HoverIndex>=0)Hover(pointerX,true);
     }
 }
