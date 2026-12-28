@@ -106,6 +106,17 @@ public sealed class TaskbarHost : IDisposable
         if(compact)bottom=bottom.Replace(" t/s","t/s").Replace(" W","W");
         return network.Length==0?[bottom,""]:[network,bottom];
     }
+    internal static int FitRows(string network,string narrowNetwork,string rate,string power,Func<string[],bool> fits)
+    {
+        if(fits(Rows(network,rate,power,false)) || fits(Rows(narrowNetwork,rate,power,true)))
+            return network.Length>0?2:power.Length>0?1:0;
+
+        // Once the network row no longer fits, use both lines before dropping watts.
+        if(power.Length>0 && fits([rate,power]))return 1;
+        string shortRate=rate.Replace(" t/s","t/s");
+        if(power.Length>0 && fits([shortRate,power.Replace(" W","W")]))return 1;
+        return fits([shortRate,""])?0:-1;
+    }
     void AddTray() { if(!Native.Shell_NotifyIcon(0,ref icon)) SetReport(new(false,"Notification tray registration failed", "", "", "",96,0,[])); }
     void SetReport(PlacementReport next) { if(report.Attached==next.Attached && report.Diagnostic==next.Diagnostic && report.Taskbar==next.Taskbar && report.Tray==next.Tray && report.Strip==next.Strip && report.Dpi==next.Dpi && report.ItemCount==next.ItemCount && report.Buttons.SequenceEqual(next.Buttons))return;bool diagnosticChanged=report.Diagnostic!=next.Diagnostic;report=next;if(diagnosticChanged){icon.Tip=("OWY · "+next.Diagnostic)[..Math.Min(127,("OWY · "+next.Diagnostic).Length)];Native.Shell_NotifyIcon(1,ref icon);}PlacementChanged?.Invoke(next); }
     public void Place()
@@ -190,16 +201,10 @@ public sealed class TaskbarHost : IDisposable
             nextRows=text;
             return true;
         }
-        int count=showNetwork?2:showWatts?1:0;
+        int count;
         try
         {
-            string net=showNetwork?networkPair:"",power=showWatts?watts:"";
-            // Tighten unit spacing before reducing the set of readings.
-            if(!Fits(Rows(net,codex,power,false)) && !Fits(Rows(showNetwork?narrowPair:"",codex,power,true)))
-            {
-                if(showWatts && Fits(Rows("",codex,power,true)))count=1;
-                else count=Fits(Rows("",codex,"",true))?0:-1;
-            }
+            count=FitRows(showNetwork?networkPair:"",showNetwork?narrowPair:"",codex,showWatts?watts:"",Fits);
         }
         finally{Native.SelectObject(dc,prev);Native.ReleaseDC(strip,dc);}
         if(count<0) { Hide("Taskbar crowded; readings available from tray");return; }

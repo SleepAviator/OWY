@@ -49,11 +49,18 @@ public sealed class WindowsSensors : IAsyncDisposable
     public void Suspend(bool value)=>suspended=value;
     public void EnableDetails(bool value)=>nativeDetailsEnabled=value;
     public void EnableAuxiliaryDetails(bool value)=>auxiliaryDetailsEnabled=value;
-    bool CanReadAuxiliary()=>!suspended && nativeDetailsEnabled && auxiliaryDetailsEnabled;
+    bool PopupVisible()=>!stop.IsCancellationRequested && !suspended && nativeDetailsEnabled;
+    bool CanReadAuxiliary()=>PopupVisible() && auxiliaryDetailsEnabled;
     public void EnableTaskbarPower(bool value)=>taskbarPowerEnabled=value;
     async Task Run()
     {
-        PdhCounter? disk=null,gpu=null;
+        // The AMD/NVIDIA power readers and Blade fan getter target x64 laptops.
+        // On Arm, only open the Windows GPU counters while the popup is visible.
+        bool vendorSensors=RuntimeInformation.ProcessArchitecture==Architecture.X64;
+        bool arm64=RuntimeInformation.ProcessArchitecture==Architecture.Arm64;
+        PdhCounter? disk=null,gpu=null,sysMeter=null;
+        double? sysWatts=null;
+        long nextSys=0;
         using var amd=new AmdSensors();
         using var nvidia=new NvidiaSensors(CanPollNvidia);
         using var nvidiaExtras=new NvidiaExtraSensors(()=>CanReadAuxiliary() && CanPollNvidia());
@@ -84,10 +91,11 @@ public sealed class WindowsSensors : IAsyncDisposable
                         Interlocked.Exchange(ref gpuObserved,0);Volatile.Write(ref selection,GpuSelection.Unknown);
                         Volatile.Write(ref adapterLoads,null);
                         disk?.Dispose();disk=null;gpu?.Dispose();gpu=null;
+                        sysMeter?.Dispose();sysMeter=null;sysWatts=null;nextSys=0;
                         diskRate=gpuRate=null;capacity.Clear();nextCapacity=0;
                         amd.Clear();Volatile.Write(ref amdReading,amd.Latest);
                         nvidia.Clear();Volatile.Write(ref nvidiaReading,nvidia.Latest);
-                        fans.Clear();nvme.Clear();batteryDetails.Clear();nvidiaExtras.Clear();DirectReading=DeviceReading.Empty;hadDetails=false;
+                        fans.Clear();nextFans=0;nvme.Clear();batteryDetails.Clear();nvidiaExtras.Clear();DirectReading=DeviceReading.Empty;hadDetails=false;
                         wasSuspended=true;oldTotal=0;counters.Clear();
                         latest=HardwareReading.Empty with{SampledAt=now,Issues=["Hardware sampling paused while locked or asleep"]};
                     }
@@ -142,9 +150,38 @@ public sealed class WindowsSensors : IAsyncDisposable
                                 watts=DischargeWatts(state.Ac!=0,state.Charging!=0,state.Discharging!=0,state.Rate);
                         }
                         Cost("battery",ref cost);
-                        double? systemWatts=onBattery?watts:null;
                         bool detailsVisible=nativeDetailsEnabled;
-                        bool needComponents=detailsVisible || (taskbarPowerEnabled && !systemWatts.HasValue);
+                        // SYS is the system rail. USB input and component rails overlap
+                        // it, so never sum them or use battery charge rate as load.
+                        if(arm64 && powerValid && power.Ac==1 && (taskbarPowerEnabled || detailsVisible))
+                        {
+                            if(tick>=nextSys)
+                            {
+                                if(sysMeter is null)
+                                {
+                                    sysMeter=new PdhCounter(@"\Energy Meter(SYS)\Power");
+                                    nextSys=tick+1; // PDH averages need two samples.
+                                }
+                                else
+                                {
+                                    sysWatts=SystemRailWatts(sysMeter.Read());
+                                    nextSys=tick+(saver?10:5);
+                                    if(!sysWatts.HasValue)
+                                    {
+                                        sysMeter.Dispose();sysMeter=null;nextSys=tick+60;
+                                    }
+                                }
+                            }
+                            if(sysMeter is null)issues.Add("System energy meter unavailable");
+                        }
+                        else if(nextSys!=0)
+                        {
+                            sysMeter?.Dispose();sysMeter=null;sysWatts=null;nextSys=0;
+                        }
+                        double? systemWatts=onBattery?watts:sysWatts;
+                        string powerBasis=!systemWatts.HasValue?"unavailable":onBattery?"Battery discharge":"System (SYS)";
+                        Cost("system_meter",ref cost);
+                        bool needComponents=detailsVisible || (vendorSensors && taskbarPowerEnabled && !systemWatts.HasValue);
                         // GPU Engine counters are maintained by Windows. Reading them
                         // does not initialize NVIDIA's hardware-monitoring APIs.
                         if(needComponents)
@@ -199,12 +236,21 @@ public sealed class WindowsSensors : IAsyncDisposable
                             }
                         }
                         Cost("capacity",ref cost);
+                        long clockMs=Environment.TickCount64;
+                        if(vendorSensors && PopupVisible())
+                        {
+                            if(clockMs>=nextFans)
+                            {
+                                fans.Sample(PopupVisible);
+                                nextFans=clockMs+(saver?10000:5000);
+                                Cost("blade_fans",ref cost);
+                            }
+                        }
+                        else if(nextFans!=0){fans.Clear();nextFans=0;}
+                        DirectReading=fans.Latest;
                         if(CanReadAuxiliary())
                         {
-                            if(!hadDetails){nextFans=nextNvme=nextBattery=0;hadDetails=true;}
-                            long clockMs=Environment.TickCount64;
-                            if(clockMs>=nextFans){fans.Sample(CanReadAuxiliary);nextFans=clockMs+(saver?10000:5000);}
-                            Cost("blade_fans",ref cost);
+                            if(!hadDetails){nextNvme=nextBattery=0;hadDetails=true;}
                             if(CanReadAuxiliary() && clockMs>=nextNvme){nvme.Sample(now);nextNvme=clockMs+(saver?300000:60000);}
                             Cost("nvme_health",ref cost);
                             if(CanReadAuxiliary() && clockMs>=nextBattery){batteryDetails.Sample(now);nextBattery=clockMs+(saver?10000:5000);}
@@ -215,17 +261,16 @@ public sealed class WindowsSensors : IAsyncDisposable
                                 var gaps=parts.Where(p=>p.Issue is not null).Select(p=>p.Issue!).ToArray();
                                 DirectReading=new(parts.SelectMany(p=>p.Sensors).ToArray(),gaps.Length>0?string.Join(" · ",gaps):null);
                             }
-                            else{fans.Clear();nvme.Clear();batteryDetails.Clear();DirectReading=DeviceReading.Empty;hadDetails=false;}
                         }
-                        else if(hadDetails){fans.Clear();nvme.Clear();batteryDetails.Clear();DirectReading=DeviceReading.Empty;hadDetails=false;}
-                        if(needComponents)
+                        if(hadDetails && !CanReadAuxiliary()){nvme.Clear();batteryDetails.Clear();hadDetails=false;}
+                        if(vendorSensors && needComponents)
                         {
                             if(tick==1 || tick%(saver?10:5)==0 || amd.Latest==AmdReading.Empty)
                                 Volatile.Write(ref amdReading,amd.Sample(now));
                         }
                         else{amd.Clear();Volatile.Write(ref amdReading,amd.Latest);}
                         Cost("amd",ref cost);
-                        if(needComponents && CanPollNvidia())
+                        if(vendorSensors && needComponents && CanPollNvidia())
                         {
                             if(tick==1 || tick%(saver?10:5)==0 || nvidia.Latest==NvidiaReading.Empty)
                                 nvidia.Sample(GpuSelection,now);
@@ -233,7 +278,7 @@ public sealed class WindowsSensors : IAsyncDisposable
                         }
                         else{nvidia.Clear();Volatile.Write(ref nvidiaReading,nvidia.Latest);}
                         Cost("nvidia",ref cost);
-                        if(CanReadAuxiliary() && CanPollNvidia())
+                        if(vendorSensors && CanReadAuxiliary() && CanPollNvidia())
                         {
                             if(tick==1 || tick%(saver?10:5)==0 || nvidiaExtras.Latest==DeviceReading.Empty)nvidiaExtras.Sample(GpuSelection,now);
                         }
@@ -247,12 +292,12 @@ public sealed class WindowsSensors : IAsyncDisposable
                         if(a.Issue is {} ai && needComponents)issues.Add(ai);
                         if(nv.Issue is {} ni && needComponents)issues.Add(ni);
                         if(nvidiaExtras.Latest.Issue is {} ne && CanReadAuxiliary())issues.Add(ne);
-                        if(!details.Any(s=>s.Id=="amd:cpu:temperature"))details.Add(new("cpu:temperature","CPU temperature",null,"°C",now,"unavailable","AMD driver"));
+                        if(!details.Any(s=>s.Id=="amd:cpu:temperature"))details.Add(new("cpu:temperature","CPU temperature",null,"°C",now,"unavailable",vendorSensors?"AMD driver":"No supported sensor"));
                         details.Add(new("gpu:load","Busiest GPU engine",gpuRate,"%",now,gpuRate.HasValue?"fresh":"unavailable","Windows performance counters"));
                         var component=OWY.Hardware.GpuSelection.Power(selected,a,nv);
                         double? selectedPower=selected.SelectedPower(a,nv);
                         latest=new(now,cpu,memory,(long?)used,(long?)total,up,down,diskRate,gpuRate,battery,onBattery,saver,
-                            systemWatts,systemWatts.HasValue?"Battery discharge":"unavailable",details.ToArray(),issues.ToArray())
+                            systemWatts,powerBasis,details.ToArray(),issues.ToArray())
                             {ComponentWatts=component.Watts,ComponentPowerBasis=component.Basis,ActiveGpu=selected.Name,
                              ActiveGpuKind=selected.Kind,ActiveGpuWatts=selectedPower,GpuSelectionBasis=selected.Basis};
                         Cost("snapshot",ref cost);
@@ -275,7 +320,7 @@ public sealed class WindowsSensors : IAsyncDisposable
         }
         finally
         {
-            disk?.Dispose();gpu?.Dispose();
+            disk?.Dispose();gpu?.Dispose();sysMeter?.Dispose();
             try{nvidia.Dispose();}
             finally
             {
@@ -287,6 +332,9 @@ public sealed class WindowsSensors : IAsyncDisposable
             }
         }
     }
+    // Windows Energy Meter's formatted Power counter is in mW.
+    internal static double? SystemRailWatts(double? milliwatts)=>
+        milliwatts is >0 and <=2_000_000?milliwatts/1000.0:null;
     // SYSTEM_BATTERY_STATE.Rate is a signed LONG in mW, despite the DWORD declaration.
     public static double? DischargeWatts(bool ac,bool charging,bool discharging,int rate)=>
         !ac && !charging && discharging && rate<0 && rate!=int.MinValue && rate!=-1 && -rate<=2_000_000?-rate/1000.0:null;
@@ -308,7 +356,11 @@ sealed class PdhCounter : IDisposable
     {
         uint status=Native.PdhOpenQuery(null,0,out query);
         if(status==0)status=Native.PdhAddEnglishCounter(query,path,0,out counter);
-        if(status!=0){Issue=(path.Contains("GPU")?"GPU":"Disk")+" counter unavailable (0x"+status.ToString("x")+")";counter=0;}
+        if(status!=0)
+        {
+            string source=path.Contains("GPU")?"GPU":path.Contains("Energy Meter")?"System energy":"Disk";
+            Issue=source+" counter unavailable (0x"+status.ToString("x")+")";counter=0;
+        }
         if(counter!=0)Native.PdhCollectQueryData(query);
     }
     public double? Read()

@@ -44,13 +44,17 @@ static class EcoQoSTests
         catch(IOException){}
         Check(Same(before,ThreadState()),"Failed work restores prior thread policy");
         var affinity=current.ProcessorAffinity;
+        var priority=current.PriorityClass;
         try
         {
-            EcoQoS.EnableProcess(current);Check(Enabled(ProcessState(current)),"Background process enters EcoQoS");
+            EcoQoS.EnableEfficiencyMode(current);Check(Enabled(ProcessState(current)),"Process enters EcoQoS");
+            current.Refresh();
+            Check(current.PriorityClass==ProcessPriorityClass.Idle,"Efficiency mode lowers priority to Low");
             Check(current.ProcessorAffinity==affinity,"EcoQoS preserves processor affinity");
         }
         finally
         {
+            current.PriorityClass=priority;
             if(!SetProcessInformation(current.Handle,4,ref processBefore,12))throw new Win32Exception(Marshal.GetLastWin32Error());
         }
         Check(Same(processBefore,ProcessState(current)),"Native test restores process policy");

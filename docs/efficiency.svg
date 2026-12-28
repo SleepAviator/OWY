@@ -4,14 +4,14 @@
   <rect width="960" height="660" rx="20" fill="#f5f7fb"/>
   <g font-family="Segoe UI,Arial,sans-serif" fill="#17243b">
     <text x="36" y="48" font-size="26" font-weight="600">OWY · collect only what is needed</text>
-    <text x="36" y="76" font-size="16" fill="#546379">EcoQoS background work · normal UI scheduling · no fixed core affinity</text>
+    <text x="36" y="76" font-size="16" fill="#546379">Low priority + EcoQoS for the app and worker · no fixed core affinity</text>
     <rect x="32" y="100" width="432" height="286" rx="14" fill="white" stroke="#dce3ee"/>
     <rect x="484" y="100" width="444" height="286" rx="14" fill="white" stroke="#dce3ee"/>
     <text x="52" y="132" font-size="18" font-weight="600">Sampling tiers</text>
     <g font-size="15">
       <g fill="#0067c0" font-weight="600"><text x="52" y="169">1 s</text><text x="52" y="207">2 s</text><text x="52" y="245">5 s</text><text x="52" y="283">60 s</text></g>
       <text x="117" y="169">Token and network rates</text><text x="117" y="207">CPU + RAM</text>
-      <text x="117" y="245">Power, battery and expanded fan readings</text>
+      <text x="117" y="245">Power, battery and visible fan readings</text>
       <text x="117" y="283">Expanded NVMe details and storage</text>
       <text x="52" y="326" fill="#546379">Battery Saver slows detailed sensors.</text>
       <text x="52" y="350" fill="#546379">NVIDIA calls require signs of activity.</text>
@@ -26,7 +26,7 @@
     <text x="522" y="291" font-size="13" fill="#546379">Flush every 15 minutes + clean quit · no database</text>
     <text x="504" y="350" font-size="15" fill="#546379">Extra device handles close when hidden or locked.</text>
     <rect x="32" y="406" width="896" height="218" rx="14" fill="white" stroke="#dce3ee"/>
-    <text x="52" y="439" font-size="18" font-weight="600">Measured CPU cost · short settled sample on Blade 14 (2025)</text>
+    <text x="52" y="439" font-size="18" font-weight="600">Earlier x64 build · measured CPU cost on Blade 14 (2025)</text>
     <text x="52" y="465" font-size="14" fill="#546379">60.53 s · popup closed · AC · App + token worker · 199.5 MiB combined working set</text>
     <rect x="52" y="488" width="650" height="28" rx="3" fill="#edf0f5"/>
     <rect x="52" y="488" width="212.53" height="28" fill="#0067c0"/>

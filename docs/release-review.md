@@ -24,7 +24,7 @@ that every future diagnostic is safe to publish.
 ## Vendor interfaces
 
 No Synapse service/protocol backend is included. Normal sensors use Windows APIs, direct
-device queries and installed GPU drivers. The Blade HID actual-fan-speed
+device queries and installed GPU drivers. The Blade HID speed and profile range
 implementation is independently written from published protocol references;
 no upstream Razer binaries or Linux implementation are copied.
 
@@ -51,8 +51,7 @@ shipping a commercial product, review the applicable interface/driver terms
 and any relevant compatibility obligations.
 
 Model names are factual compatibility labels, not endorsement claims. There
-are no vendor logos. The tested model is Blade 14 (2025); other Ryzen/NVIDIA
-laptops are potential targets, not supported-hardware guarantees.
+are no vendor logos. Tests covered the Blade 14 (2025) on x64 and Surface Laptop (7th Edition) on ARM64. Other laptops may expose different sensors.
 
 ## Licence and ownership
 

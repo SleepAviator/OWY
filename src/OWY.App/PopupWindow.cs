@@ -158,10 +158,13 @@ public sealed class PopupWindow : Window
         panel.Children.Add(Pair(new TextBlock { Text="Hardware", FontWeight=FontWeights.SemiBold, FontSize=16 },power));
         var grid=new Grid { RowSpacing=7, ColumnSpacing=24 };
         for(int i=0;i<2;i++)grid.ColumnDefinitions.Add(new() { Width=new(1,GridUnitType.Star) });
-        string[] labels=["CPU","Memory","Upload","Download","Storage","Battery","GPU"];
+        string[] labels=RuntimeInformation.ProcessArchitecture==Architecture.Arm64
+            ? ["CPU","Memory","Upload","Download","Storage","Battery","Fan speed","GPU"]
+            : ["CPU","Memory","Upload","Download","Storage","Battery","Fan 1","Fan 2","GPU"];
+        int cell=0;
         for(int i=0;i<labels.Length;i++)
         {
-            if(i%2==0)grid.RowDefinitions.Add(new() { Height=GridLength.Auto });
+            if(cell%2==0)grid.RowDefinitions.Add(new() { Height=GridLength.Auto });
             var value=new TextBlock { FontSize=14, Text="—", TextWrapping=TextWrapping.Wrap };
             hardwareLabels.Add(labels[i],value);
             var label=WorkloadPanel.Caption(labels[i]);
@@ -170,9 +173,18 @@ public sealed class PopupWindow : Window
             row.ColumnDefinitions[0].Width=GridLength.Auto;
             row.ColumnDefinitions[1].Width=new(1,GridUnitType.Star);
             value.TextAlignment=TextAlignment.Right;
-            if(labels[i]=="GPU")Grid.SetColumnSpan(row,2);
-            Grid.SetColumn(row,i%2);
-            Grid.SetRow(row,i/2);
+            if(labels[i] is "Fan 1" or "Fan 2")
+            {
+                const string meaning="Current speed / maximum for the active fan profile";
+                ToolTipService.SetToolTip(row,meaning);
+                AutomationProperties.SetHelpText(value,meaning);
+            }
+            if(labels[i]=="Fan speed")value.Text="Unavailable";
+            int span=labels[i] is "GPU" or "Fan speed"?2:1;
+            Grid.SetColumnSpan(row,span);
+            Grid.SetColumn(row,cell%2);
+            Grid.SetRow(row,cell/2);
+            cell+=span;
             grid.Children.Add(row);
         }
         panel.Children.Add(grid);
@@ -190,7 +202,7 @@ public sealed class PopupWindow : Window
         Toggle("Show network",settings.ShowNetwork,v=>{settings=settings with{ShowNetwork=v};ConfigureStrip();});
         Toggle("Show watts",settings.ShowWatts,v=>{settings=settings with{ShowWatts=v};ConfigureStrip();});
         Toggle("Launch at sign-in",settings.LaunchAtSignIn,v=>{settings=settings with{LaunchAtSignIn=v};settings.ApplySignIn(Environment.ProcessPath!);});
-        panel.Children.Add(new TextBlock{Text="Extra sensors run only while Sensor details is open. Watts show battery discharge when available, otherwise the measured component subtotal.",FontSize=12,TextWrapping=TextWrapping.Wrap});
+        panel.Children.Add(new TextBlock{Text="Fans show current / profile maximum RPM while the popup is open. Watts show battery discharge, the system power meter or a measured component subtotal, depending on the device.",FontSize=12,TextWrapping=TextWrapping.Wrap});
         var config=new Button{Content="Enable Codex side-chat telemetry"};config.Click+=async(_,_)=>
         {
             var process=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"python","python.exe")){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
@@ -281,6 +293,11 @@ public sealed class PopupWindow : Window
         hardwareLabels["Upload"].Text=Display.Bytes(h.UploadBytesPerSecond);
         hardwareLabels["Download"].Text=Display.Bytes(h.DownloadBytesPerSecond);
         hardwareLabels["Storage"].Text=Display.Bytes(h.DiskBytesPerSecond);
+        if(hardwareLabels.TryGetValue("Fan 1",out var fan1))
+        {
+            fan1.Text=Display.FanSpeed(h.Details.FirstOrDefault(s=>s.Id=="blade:fan:1"));
+            hardwareLabels["Fan 2"].Text=Display.FanSpeed(h.Details.FirstOrDefault(s=>s.Id=="blade:fan:2"));
+        }
         hardwareLabels["Battery"].Text=h.BatteryPercent.HasValue?Percent(h.BatteryPercent)+(h.OnBattery?"  ·  Battery":"  ·  AC"):"—";
         if(!sensorDetails.IsExpanded)return;
         for(int i=0;i<h.Details.Length;i++)

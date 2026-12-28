@@ -3,6 +3,27 @@ using OWY.Core;
 using OWY.Hardware;
 
 if(args.Contains("--direct-sensors-live")){await DirectSensorTests.Live(args);return;}
+if(args.Contains("--sys-meter-live"))
+{
+    await using var sensors=new WindowsSensors(h=>{
+        Console.WriteLine($"{h.SampledAt:HH:mm:ss} {Display.PowerSummary(h)}");
+        return ValueTask.CompletedTask;
+    });
+    sensors.EnableTaskbarPower(true);sensors.Start();
+    await Task.Delay(8000);
+    Equal("System (SYS)",sensors.Latest.PowerBasis,"AC SYS meter on supported Arm devices");
+    Equal(true,sensors.Latest.SystemWatts>0,"Live system rail");
+    Equal<double?>(null,sensors.Latest.GpuPercent,"Power does not require GPU polling");
+    sensors.EnableTaskbarPower(false);await Task.Delay(1800);
+    Equal<double?>(null,sensors.Latest.SystemWatts,"Clear when hidden");
+    sensors.EnableTaskbarPower(true);await Task.Delay(3000);
+    Equal("System (SYS)",sensors.Latest.PowerBasis,"Meter restarts when visible");
+    sensors.Suspend(true);await Task.Delay(1800);
+    Equal<double?>(null,sensors.Latest.SystemWatts,"Drop SYS reading on suspension");
+    sensors.Suspend(false);await Task.Delay(3000);
+    Equal("System (SYS)",sensors.Latest.PowerBasis,"New baseline on resume");
+    return;
+}
 if(args.Contains("--direct-collector-live")){await DirectSensorTests.CollectorLive(args);return;}
 if(args.Contains("--nvidia-extra-active-check")){await NvidiaExtraLive.Run(args);return;}
 if(args.Contains("--direct-collapsed-check")){await DirectSensorTests.CollapsedLive();return;}
@@ -130,9 +151,43 @@ try
     Equal("42t/s  28W",OWY.Taskbar.TaskbarHost.Rows("↑12KB ↓1.3MB","42 t/s","28 W",true)[1],"Compact units");
     Equal("42 t/s  28 W",OWY.Taskbar.TaskbarHost.Rows("","42 t/s","28 W",false)[0],"No split when network is disabled");
     Equal("42 t/s",OWY.Taskbar.TaskbarHost.Rows("↑12KB ↓1.3MB","42 t/s","",false)[1],"Power can be hidden");
+    // Measured compact widths in pixels at 200% scaling, padding included.
+    string[] selected=[];
+    int FitStrip(int width,string rate="20 t/s",string power="25 W")
+    {
+        selected=[];
+        return OWY.Taskbar.TaskbarHost.FitRows("↑12KB ↓1.3MB","↑12KB↓1.3MB",rate,power,rows=>
+        {
+            int Pixels(string row)=>row switch
+            {
+                ""=>0,"20t/s"=>65,"—t/s"=>63,"25W"=>60,"20t/s  25W"=>127,
+                "20 t/s" or "— t/s" or "25 W" or "— W"=>75,_=>180
+            };
+            if(rows.Any(row=>Pixels(row)>width))return false;
+            selected=rows;return true;
+        });
+    }
+    Equal(1,FitStrip(110),"Keep watts in a narrow gap");
+    Equal("20 t/s|25 W",string.Join("|",selected),"Stack rate above power");
+    Equal(1,FitStrip(110,"— t/s","— W"),"Keep the waiting layout stable");
+    Equal("— t/s|— W",string.Join("|",selected),"Preserve unavailable readings");
+    Equal(1,FitStrip(65),"Compact stacked rows fit at the exact boundary");
+    Equal("20t/s|25W",string.Join("|",selected),"Tighten spacing before dropping watts");
+    Equal(0,FitStrip(110,power:""),"Respect hidden watts");
+    Equal("20t/s|",string.Join("|",selected),"Do not restore disabled power");
+    Equal(0,FitStrip(65,power:"125 W"),"Retain rate alone if power is too wide");
+    Equal(-1,FitStrip(64),"Never overlap a taskbar button");
+    Equal(2,FitStrip(180),"Restore network when space returns");
+    Equal("↑12KB ↓1.3MB|20 t/s  25 W",string.Join("|",selected),"Full layout returns automatically");
     Equal<double?>(null,componentReading.SystemWatts,"Component subtotal never becomes whole-system power");
     Equal("25 W",Display.Power(componentReading with{SystemWatts=25,PowerBasis="Battery discharge"}),"Whole-system battery reading takes precedence");
-    Equal("Battery discharge  25 W",Display.PowerSummary(componentReading with{SystemWatts=25}),"Battery source supersedes component subtotal");
+    Equal("Battery discharge  25 W",Display.PowerSummary(componentReading with{SystemWatts=25,PowerBasis="Battery discharge"}),"Battery source supersedes component subtotal");
+    var measured=componentReading with{SystemWatts=WindowsSensors.SystemRailWatts(14420),PowerBasis="System (SYS)"};
+    Equal(14.42d,measured.SystemWatts!.Value,"System rail milliwatts convert to watts");
+    Equal("14 W",Display.Power(measured),"Never add overlapping component power");
+    Equal("System (SYS)  "+Display.Watts(14.42),Display.PowerSummary(measured),"Identify the AC system meter in the popup");
+    foreach(double? bad in new double?[]{null,0,-1,double.NaN,double.PositiveInfinity,2_000_001})
+        Equal<double?>(null,WindowsSensors.SystemRailWatts(bad),"Invalid meter readings stay unavailable");
     Equal("AMD + NVIDIA subtotal  28 W",Display.PowerSummary(componentReading),"Popup labels component totals");
     Equal("NVIDIA board  28 W",Display.PowerSummary(componentReading with{ComponentPowerBasis="GPU"}),"GPU-only power is not system power");
     Equal("Power unavailable",Display.PowerSummary(HardwareReading.Empty),"No guessed watts");
@@ -204,7 +259,7 @@ try
     {sensors.Start();await Task.Delay(3500);}
     Equal(true,sensorSample?.MemoryTotalBytes>0,"Windows memory API returns local RAM");
     Equal(true,sensorSample?.CpuPercent is >=0 and <=100,"Windows CPU delta is valid");
-    if(sensorSample?.OnBattery==false)Equal<double?>(null,sensorSample.SystemWatts,"AC component readings remain separate from whole-system watts");
+    if(sensorSample?.OnBattery==false)Equal<double?>(null,sensorSample.SystemWatts,"No AC meter poll when both popup and taskbar watts are off");
     Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{hardware_sample=sensorSample},Protocol.Json));
     Equal<double?>(null,sensorSample?.DiskBytesPerSecond,"Disk activity is only read for the open popup");
     Equal<double?>(null,sensorSample?.GpuPercent,"No GPU query when both popup and taskbar watts are off");

@@ -17,6 +17,16 @@ if(Test-Path $target){throw 'Version already exists; existing builds are preserv
 New-Item -ItemType Directory -Path $target -Force|Out-Null
 Copy-Item "$Package\*" $target -Recurse
 [IO.File]::WriteAllText("$target\runtime-terms-acceptance.json",($acceptance|ConvertTo-Json -Depth 4),(New-Object Text.UTF8Encoding($false)))
+# Windows stores graphics preferences per executable path. Set the default
+# before the first WinUI launch of each version, respecting explicit choices.
+$graphics=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Microsoft\DirectX\UserGpuPreferences')
+try{
+  $exe=Join-Path $target 'OWY.exe'
+  $options=[string]$graphics.GetValue($exe,'')
+  if($options -notmatch '(^|;)\s*GpuPreference='){
+    $graphics.SetValue($exe,($options.TrimEnd(';')+';GpuPreference=1;').TrimStart(';'))
+  }
+}finally{$graphics.Dispose()}
 [IO.File]::WriteAllText("$data\app\current.txt",$Version)
 $settingsPath=Join-Path $data 'settings.json'
 if(Test-Path $settingsPath){

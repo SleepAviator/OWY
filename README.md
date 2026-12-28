@@ -2,13 +2,21 @@
 
 # OWY — Owl's Watching You
 
-OWY puts network traffic, AI output speed and power beside the Windows 11 system tray. It tracks **Codex and Claude Code / CC-Switch on this PC**. The monitor runs locally without an OWY account.
+OWY shows **network traffic, AI output speed and power** beside the Windows 11 system tray. It monitors local Codex sessions and Claude Code traffic through CC-Switch. Both the app and its token worker run natively on **x64 and ARM64**. No OWY account is required.
 
 ![Two-row taskbar example. Upload 14 KB/s and download 3.2 MB/s above 48 tokens per second and 26 watts.](docs/taskbar.svg)
 
-**↑ Upload · ↓ Download** — Uppercase **B** means bytes. The taskbar switches among `B`, `KB`, `MB` and `GB` using decimal units per second. When space is tight and both rates use the same unit, OWY can show it once, as in `↑140 ↓320 KB`. The popup spells out both rates in full.
+**↑ Upload · ↓ Download** — The top row shows bytes per second. Uppercase `B` means bytes. OWY chooses decimal `B`, `KB`, `MB` or `GB` and can share one unit between the arrows when space is tight. The popup spells out each rate in full.
 
-**t/s · W** — The lower row pairs the estimated output rate across contributing sessions with rounded watts. The popup gives the power source and more precision. On AC, component watts can be substantially lower than whole-system consumption.
+**t/s · W** — The bottom row shows estimated output across contributing sessions and rounded watts. Open the popup to see the power source and more precision.
+
+| Available space | Top row | Bottom row |
+| --- | --- | --- |
+| Full | `↑14KB ↓3.2MB` | `48 t/s   26 W` |
+| Narrow | `48 t/s` | `26 W` |
+| Rate only | `48t/s` | |
+
+OWY measures the gap beside the tray, restores readings as space returns and keeps Windows buttons accessible. When even the rate cannot fit, click the owl tray icon to open the popup.
 
 ## Inside the popup
 
@@ -29,10 +37,11 @@ The taskbar illustration and all three native WinUI screenshots use fictional re
 
 - **Choose a range** from 10 minutes to 28 days. One selector controls the combined and per-source charts. Hover over a bar for its interval, token count and rate. Live headings keep updating independently.
 - **Expand Sessions** for contributing models and providers. Routed Codex stays under Codex. Claude and other supported proxy traffic appear under CC-Switch.
-- **Expand Sensor details** for available temperatures, frequencies, fan speeds and device health. Settings let you hide the strip, network rates or watts, and enable launch at sign-in. It defaults off.
+- **Check Hardware** for CPU, memory, network, battery, GPU and supported fans. A reading like `2,400 / 5,700 RPM` means current speed and the maximum for the active fan profile. Expand **Sensor details** for additional temperatures, frequencies and device health.
+- **Open Settings** to hide the strip, network rates or watts, or enable launch at sign-in. Launch at sign-in defaults off.
 - **Close the popup** to keep monitoring. **Stop and quit** flushes pending history and closes the worker.
 
-OWY uses its own window and measures free space before drawing. It keeps the strip to two rows and leaves Windows buttons accessible. If there's too little room, the tray icon still opens the popup. The strip follows the taskbar theme and the popup follows the app theme. Both respect high contrast.
+The strip follows the taskbar theme and the popup follows the app theme. Both respect high contrast.
 
 ## Reading the token numbers
 
@@ -49,7 +58,12 @@ Input and cache tokens are excluded. Reasoning already included in output counts
 
 ## Sensors and compatibility
 
-Tested on **Razer Blade 14 (2025), RZ09-0530**, with Ryzen AI 9 365, Radeon 880M and GeForce RTX 5070 Laptop GPU. Other Ryzen and NVIDIA laptops may expose some of the same sensors. Availability depends on the hardware and installed drivers.
+| Tested hardware | Native build | Hardware-specific readings |
+| --- | --- | --- |
+| Razer Blade 14 (2025), RZ09-0530 | x64 | Ryzen AI 9 365 package, Radeon 880M, GeForce RTX 5070 Laptop GPU and two fans |
+| Surface Laptop (7th Edition) | ARM64 | Adreno graphics and the Windows system power meter on AC. Fan RPM is unavailable. |
+
+Other Windows 11 laptops can use the standard Windows counters. Additional sensors depend on the device, firmware and installed drivers.
 
 | Reading | Source |
 | --- | --- |
@@ -57,20 +71,31 @@ Tested on **Razer Blade 14 (2025), RZ09-0530**, with Ryzen AI 9 365, Radeon 880M
 | APU power, temperature, available clocks, integrated graphics and NPU details | Installed AMD driver |
 | NVIDIA board power, temperature, clocks and utilization | NVML, with recent Windows evidence of GPU activity |
 | NVIDIA memory temperature and voltage | Read-only NVAPI calls on supported drivers |
-| Chassis fan speed | Read-only USB HID query for the supported Blade model |
+| Chassis fan speeds and profile maximum | Read-only USB HID queries on the supported Blade model, only while the popup is open |
+| AC system power | Windows Energy Meter `SYS` on ARM64 when available |
 | NVMe temperature and health, detailed battery readings | Windows storage and battery device queries |
 
-A valid battery discharge reading takes priority. Otherwise OWY uses the measured AMD package and active NVIDIA board when available. It avoids counting integrated graphics twice. Component power excludes uncovered loads such as the screen, fans and power conversion. Charging rate never substitutes for consumption. Missing power shows `— W`.
+### What the watts mean
 
-OWY installs no GPU drivers, requires no Synapse service and changes no fan settings. It skips NVIDIA sensor calls without recent evidence of activity. Windows activity counters alone cannot establish physical GPU sleep.
+- **On battery**, OWY uses valid battery discharge power first.
+- **On AC with a supported ARM64 system meter**, OWY shows the `SYS` rail in watts. It needs two samples to establish a reading. The value can be temporarily unavailable at startup or after resume.
+- **On supported x64 systems without a system reading**, the popup names the measured components, such as **AMD + NVIDIA subtotal**. The AMD package already includes integrated graphics, so OWY counts that power once. The subtotal can omit the screen, fans and power conversion.
 
-## CPU and storage
+Charging rate never substitutes for consumption. A missing reading appears as `— W`. OWY installs no GPU drivers, requires no Synapse service and changes no fan settings.
+
+## Power efficiency and storage
+
+The installer defaults to the Windows **Power saving** graphics preference for each new OWY executable. On hybrid laptops this favors the integrated GPU. You can change the preference in **Settings → System → Display → Graphics**. The GPU named in Hardware reflects system activity, so it can show NVIDIA while the integrated GPU draws OWY.
+
+Both OWY and the token worker request Windows **Efficiency mode** at launch using Low priority and EcoQoS. Windows still chooses the CPU cores. OWY skips NVIDIA sensor calls without recent evidence of activity. Activity counters alone cannot establish physical GPU sleep.
 
 ![OWY sampling cadence, journal writes and the measured app and worker CPU share](docs/efficiency.svg)
 
-In a **60.53-second** run on AC with the popup closed, OWY used **0.62% of one logical core**. The app and token worker together averaged **199.5 MiB** of working memory. This is a short resource sample. Power draw and battery-life impact remain unmeasured. See the [aggregate measurements](docs/efficiency-measurement.json).
+An earlier x64 build used **0.62% of one logical core** in a **60.53-second** run on AC with the popup closed. The app and token worker together averaged **199.5 MiB** of working memory. That sample predates the new graphics preference and process-wide Efficiency mode. Battery-life savings have not been measured. See the [aggregate measurements](docs/efficiency-measurement.json).
 
-Background collection uses EcoQoS. The worker watches for file changes and reconciles the log folders every minute. It falls back to five-second discovery if notifications are unavailable. Active log tails still refresh every second. OWY reuses GPU counter buffers and skips component power queries when the popup is closed and valid battery discharge is available.
+The worker watches for file changes and reconciles the log folders every minute. It falls back to five-second discovery if notifications are unavailable. Active log tails still refresh every second. OWY reuses GPU counter buffers and skips component power queries when the popup is closed and valid battery discharge is available.
+
+While the popup is open, supported fans refresh every five seconds, or every ten seconds in Battery Saver. The profile maximum refreshes once a minute. Closing the popup stops fan queries.
 
 The last ten minutes of detailed readings stay in RAM. OWY appends numeric minute summaries to daily files every 15 minutes and on clean quit, keeping 28 days. History uses no database or one-second exports.
 
@@ -84,27 +109,29 @@ OWY has no upload service or external analytics. Settings and history live in `%
 
 ## Build and try
 
-Windows x64 is required. The pinned versions are .NET SDK **10.0.401**, Windows App
-SDK **2.5.1**, Python **3.13.9**. Run these commands in PowerShell from the source folder.
+Build on **Windows x64** using PowerShell from the source folder. The scripts pin .NET SDK **10.0.401**, Windows App SDK **2.5.1** and embedded Python **3.13.9**. Choose the target that matches the PC where OWY will run.
 
 ```powershell
 .\scripts\bootstrap.ps1
-.\scripts\build.ps1
-# Review bundled runtime terms before installing or running the binaries
-.\scripts\install.ps1 -ShowThirdPartyTerms
-.\scripts\install.ps1 -VerifyOnly
-.\artifacts\package\OWY.exe --demo
-# Export the combined, expanded and by-source views with fictional readings
-.\artifacts\package\OWY.exe --demo --screenshots "$PWD\artifacts\preview"
-# Start the local monitor
-.\artifacts\package\OWY.exe --show
+.\scripts\build.ps1                       # x64   -> artifacts\package
+.\scripts\build.ps1 -Architecture arm64   # ARM64 -> artifacts\package-arm64
 ```
 
-Preview mode opens no sensors, Codex worker, telemetry port or taskbar strip,
-and cannot change private settings. Install the normal package with
-`scripts/install.ps1` after quitting an existing OWY instance; versions and
-private history are preserved. Unsigned builds may be blocked by Windows
-security policy. No security-policy changes or certificate are bundled.
+The x64 build runs its C# tests. For ARM64, copy the entire `artifacts\tests-arm64` folder to the ARM64 PC and run `OWY.Core.Tests.exe` there. The ARM64 package includes the native app and Python worker.
+
+Copy the complete matching package to the target PC. From **inside the package folder**, check the files, review the terms and try the fictional preview before installing.
+
+```powershell
+.\install.ps1 -VerifyOnly
+.\install.ps1 -ShowThirdPartyTerms
+# After reviewing the terms, try the demo or export its three views
+.\OWY.exe --demo
+.\OWY.exe --demo --screenshots "$env:TEMP\OWY-preview"
+# Quit any running OWY instance before installing
+.\install.ps1
+```
+
+Preview mode opens no sensors, token worker, telemetry port or taskbar strip. It leaves private settings untouched. Installation preserves previous builds and private history. Unsigned builds may be blocked by Windows security policy. OWY makes no security-policy changes.
 
 The installer asks for agreement to the separate Microsoft runtime terms
 before copying or launching anything. `-AcceptThirdPartyTerms` supports an
@@ -120,14 +147,14 @@ SDK/runtime dependencies are downloaded separately under their own terms.
 Use `build.ps1 -OutputDirectory <new-folder>` for another build. Existing
 nonempty output directories are preserved. Checksums detect changed files. The build is unsigned.
 
-The build runs the C# regressions. Run the Python worker tests separately.
+Run the Python worker tests from the source folder after the x64 build.
 
 ```powershell
 .\.tools\python3139\python.exe -B -m unittest discover -s worker -p "test_*.py"
 .\.tools\python3139\python.exe -B -m unittest discover -s worker/tokenscope -p "test_*.py"
 ```
 
-See [validation notes](docs/validation.md) for the checks run on this source preparation.
+See the [validation notes](docs/validation.md) for build results and device checks.
 Release packaging checks run independently with `tests/ReleasePackaging.Tests.ps1`.
 
 ## Licence and paid licensing

@@ -27,7 +27,11 @@ public sealed record CodexReading(int Version, long Sequence, double SampledAt, 
     public long TelemetryBatches {get;init;}
     public static CodexReading Unavailable(string issue) => new(1,0,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()/1000.0,null,null,0,null,0,true,"unavailable",[issue],0,[],[]);
 }
-public sealed record SensorValue(string Id, string Name, double? Value, string Unit, DateTimeOffset SampledAt, string Status, string Basis);
+public sealed record SensorValue(string Id, string Name, double? Value, string Unit, DateTimeOffset SampledAt, string Status, string Basis)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public double? Maximum {get;init;}
+}
 public sealed record HardwareReading(DateTimeOffset SampledAt, double? CpuPercent, double? MemoryPercent,
     long? MemoryUsedBytes, long? MemoryTotalBytes, double? UploadBytesPerSecond, double? DownloadBytesPerSecond,
     double? DiskBytesPerSecond, double? GpuPercent, double? BatteryPercent, bool OnBattery, bool BatterySaver,
@@ -84,6 +88,12 @@ public static class Protocol
 
 public static class Display
 {
+    public static string FanSpeed(SensorValue? fan)
+    {
+        if(fan is not {Status:"fresh",Unit:"rpm",Value:double current})return "—";
+        string limit=fan.Maximum is >0?fan.Maximum.Value.ToString("N0"):"—";
+        return $"{current:N0} / {limit} RPM";
+    }
     public static string ReceiptInterval(ChartBin bin)
     {
         string time=DateTimeOffset.FromUnixTimeSeconds(bin.Start).ToLocalTime().ToString("MMM d HH:mm:ss");
@@ -95,7 +105,7 @@ public static class Display
 
     public static string PowerSummary(HardwareReading reading)
     {
-        if(reading.SystemWatts is {} discharge)return "Battery discharge  "+Watts(discharge);
+        if(reading.SystemWatts is {} system)return reading.PowerBasis+"  "+Watts(system);
         string? source=reading.ComponentPowerBasis switch
         {
             "APU"=>"AMD package", "iGPU"=>"AMD graphics", "GPU"=>"NVIDIA board",

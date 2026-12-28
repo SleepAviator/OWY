@@ -35,7 +35,8 @@ internal static class PreviewData
             [Sensor("amd:cpu:temperature","CPU temperature",52,"°C"),Sensor("apu_power","APU package power",11,"W"),
              Sensor("igpu_clock","iGPU clock",800,"MHz"),Sensor("gpu_temp","NVIDIA temperature",45,"°C"),
              Sensor("gpu_power","NVIDIA board power",15,"W"),Sensor("gpu_memory_temp","GPU memory temperature",55,"°C"),
-             Sensor("fan_left","Left fan",2400,"RPM"),Sensor("fan_right","Right fan",2200,"RPM"),
+             Sensor("blade:fan:1","Chassis fan 1",2400,"rpm") with {Maximum=5700},
+             Sensor("blade:fan:2","Chassis fan 2",2200,"rpm") with {Maximum=5700},
              Sensor("nvme_temp","NVMe temperature",38,"°C"),Sensor("battery_voltage","Battery voltage",16.7,"V"),
              Sensor("battery_cycles","Battery cycles",18,"cycles"),Sensor("npu_clock","NPU clock",800,"MHz")],[])
             {ComponentWatts=26,ComponentPowerBasis="APU+dGPU",ActiveGpu="NVIDIA GeForce RTX 5070 Laptop",ActiveGpuKind="discrete",ActiveGpuWatts=15};

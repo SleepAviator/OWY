@@ -1,25 +1,20 @@
-# Source preparation validation
+# Windows validation
 
-Checked on Windows 11 build 26300, Razer Blade 14 (2025), on 2026-12-26.
-Tests used a separate Windows build of the public source. The screenshots contain fictional readings.
+The 2026-12-28 checks covered a Windows 11 x64 build host and a Windows 11 ARM64 test device. The public project was built separately from the installed copies.
 
-- Native C# build and self-contained WinUI publish completed without warnings
-  or errors. Core test and app restores use the same `win-x64` target; locked
-  NuGet restore succeeded.
-- C# regressions passed: receipt/history conservation and recovery, all ten
-  ranges, IPC bounds, power domains, GPU selection/non-waking guards, EcoQoS,
-  resource cleanup, 23 direct NVIDIA checks and 31 direct-device checks.
-- The **17 OWY wrapper/configuration tests + 130 collector tests**
-  passed. These cover deduplication, timing, receipt expiry, missing coverage,
-  subagents, native logs and side-chat telemetry.
-- The native demo exported the combined view, expanded sensors and the by-source panel and exited successfully.
-  It starts neither the Codex worker nor hardware sensors, opens no telemetry
-  port, uses temporary numeric history and disables configuration controls.
-- The taskbar uses at most two rows. Tests cover adaptive byte units, missing observations, the shared unit for equal rates, rounded watts and hiding individual metrics. The taskbar diagram uses fictional values from the same example.
-- Public source was scanned for private host/user paths, credential patterns,
-  configuration, raw histories and obsolete backend/artwork names. Matches in
-  privacy tests are deliberately fictional. Upstream notices are preserved.
-  README/local-document links and image files were checked.
+## Public builds
+
+- Both self-contained WinUI packages built using locked restores. The x64 and ARM64 packages contain native executables for both OWY and its Python worker. The installer verified both packages with `-VerifyOnly`.
+- The C# regression suite passed natively on both architectures. It covers receipt and history conservation, interrupted writes, ten chart ranges, IPC bounds, compact taskbar placement, power domains, GPU selection, EcoQoS and Low priority. It includes 23 NVIDIA checks and 42 direct-device checks.
+- Taskbar tests verify that both watts and t/s remain visible in a narrow gap, unavailable readings preserve the layout, hidden metrics stay hidden and network rates return when space permits.
+- On Windows, all **17 worker and configuration tests** and **130 collector tests** passed. These cover deduplication, timing, receipt expiry, missing coverage, subagents, native logs and side-chat telemetry.
+- The WinUI demo exported the three fictional views. Its status reported that neither the token worker nor hardware monitoring started. The exports include only app content.
+
+## Installed app observations
+
+- On a Razer Blade 14 (2025), Windows attributed OWY graphics memory to the integrated Radeon GPU and reported zero dedicated and shared NVIDIA memory for OWY after opening the popup. Both fans showed current RPM and the active profile maximum.
+- On a Surface Laptop (7th Edition), both processes ran natively on ARM64. The popup showed the Adreno GPU and the AC system power meter. A live meter test checked suspension and recovery. Fan RPM was unavailable.
+- On both PCs, the running app and worker reported Low priority and EcoQoS. These checks establish process state. They do not quantify battery savings or establish that a discrete GPU is physically asleep.
 
 ## Release packaging
 
@@ -44,6 +39,6 @@ Tests used a separate Windows build of the public source. The screenshots contai
 Run the release checks with `tests/ReleasePackaging.Tests.ps1`. They exercise
 the packaging rules without starting sensor readers or a Codex worker.
 
-The efficiency measurement is a separate 60.53-second sample of the installed two-row build on AC. It covers OWY and its worker. Electrical power and battery runtime remain unmeasured.
+The efficiency measurement is a separate 60.53-second sample of an earlier x64 build on AC. It covers OWY and its worker. Electrical power and battery runtime remain unmeasured.
 The preview screenshots are raster exports of OWY's own native WinUI content,
 including scrollable content. The surrounding desktop is excluded.

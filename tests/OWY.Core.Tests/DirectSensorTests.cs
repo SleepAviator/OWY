@@ -23,6 +23,21 @@ static class DirectSensorTests
         reply[1]=1;Crc(reply);Invalid(()=>BladeFanSensors.Parse(reply,1),"Busy fan response unavailable");
         using(var denied=new BladeFanSensors()){denied.Sample(()=>false);Check(!denied.Connected && denied.Exchanges==0,"Denied fan read does no device work");}
         var now=DateTimeOffset.UtcNow;byte[] nvme=new byte[560];
+        var range=BladeFanSensors.RangeRequest();
+        Check(range[6]==12 && range[7]==0x0d && range[8]==0x83 && range[9]==0 && range[10]==0,"Fan information getter");
+        range=Convert.FromHexString("00021F000C000C0D8300000000000017172A393939").Concat(new byte[70]).ToArray();
+        range[89]=0x9d;
+        Check(BladeFanSensors.ParseMaximum(range)==5700,"Profile maximum uses the correct field and RPM scale");
+        Invalid(()=>BladeFanSensors.Parse(range,1),"Profile maximum never reported as a measured speed");
+        range[4]=1;Crc(range);Invalid(()=>BladeFanSensors.ParseMaximum(range),"Unexpected fan range packet field");
+        range[4]=0;range[19]=30;Crc(range);Invalid(()=>BladeFanSensors.ParseMaximum(range),"Inconsistent range");
+        range[19]=0xff;Crc(range);Invalid(()=>BladeFanSensors.ParseMaximum(range),"Invalid fan maximum");
+        range[19]=57;range[6]=3;Crc(range);Invalid(()=>BladeFanSensors.ParseMaximum(range),"Short fan information reply");
+        range[6]=12;Crc(range);range[89]^=1;Invalid(()=>BladeFanSensors.ParseMaximum(range),"Invalid range checksum");
+        var fan=new SensorValue("blade:fan:1","Fan 1",0,"rpm",now,"fresh","fixture"){Maximum=5700};
+        Check(Display.FanSpeed(fan)==$"0 / {5700:N0} RPM","A stopped fan is a valid reading");
+        Check(Display.FanSpeed(fan with {Value=2800,Maximum=null})==$"{2800:N0} / — RPM","Missing maximum preserves current RPM");
+        Check(Display.FanSpeed(null)=="—" && Display.FanSpeed(fan with {Status="stale"})=="—","Missing or stale fans are unavailable");
         var amd=AmdReading.FromMetrics("fixture",new Dictionary<int,int>{{23,14},{30,0},{33,10},{34,3000},{71,1147},{72,21},{38,25},{39,10}},now);
         Check(amd.Sensors.Single(x=>x.Id=="amd:npu:clock").Value==1147,"NPU clock uses supported ID 71");
         Check(amd.Sensors.Single(x=>x.Id=="amd:npu:load").Value==21,"NPU busy uses supported ID 72");
@@ -131,14 +146,20 @@ static class DirectSensorTests
         await using var sensors=new WindowsSensors(_=>ValueTask.CompletedTask);
         sensors.EnableTaskbarPower(true);sensors.EnableDetails(true);sensors.Start();await Task.Delay(2500);
         var unopened=JsonSerializer.SerializeToElement(sensors.DeviceDiagnostics,Protocol.Json);
-        Check(unopened.GetProperty("fan_exchanges").GetInt64()==0 && unopened.GetProperty("nvme_queries").GetInt64()==0 && unopened.GetProperty("battery_queries").GetInt64()==0
-            && unopened.GetProperty("nvidia_extra_queries").GetInt64()==0,"Collapsed sensor section performs no extra device queries");
+        var fans=sensors.Latest.Details.Where(s=>s.Id.StartsWith("blade:fan:")).ToArray();
+        Console.WriteLine(JsonSerializer.Serialize(new{fans,sensors.DirectReading.Issue},Protocol.Json));
+        Check(fans.Length==2 && fans.All(f=>f.Value>=0 && f.Maximum>0),"Hardware shows both fan readings and profile maximum");
+        Check(unopened.GetProperty("fan_exchanges").GetInt64()==3 && unopened.GetProperty("nvme_queries").GetInt64()==0 && unopened.GetProperty("battery_queries").GetInt64()==0
+            && unopened.GetProperty("nvidia_extra_queries").GetInt64()==0,"Only the two fans and shared range are queried before expanding details");
         sensors.EnableAuxiliaryDetails(true);await Task.Delay(2500);
-        Check(sensors.DirectReading.Sensors.Any(s=>s.Id=="blade:fan:1" && s.Value.HasValue),"Expanding sensors starts real fan readings");
+        Check(sensors.DirectReading.Sensors.Count(s=>s.Id=="blade:fan:1" && s.Value.HasValue)==1,"Expanded sensors reuse the fan readings");
         sensors.EnableAuxiliaryDetails(false);await Task.Delay(2200);
         var closed=JsonSerializer.SerializeToElement(sensors.DeviceDiagnostics,Protocol.Json);
-        Check(new[]{"fan_connected","nvme_connected","battery_connected","nvidia_extra_initialized"}.All(k=>!closed.GetProperty(k).GetBoolean()) && sensors.DirectReading.Sensors.Length==0,"Collapsing releases extra handles while primary readings continue");
+        Check(new[]{"nvme_connected","battery_connected","nvidia_extra_initialized"}.All(k=>!closed.GetProperty(k).GetBoolean()) && closed.GetProperty("fan_connected").GetBoolean() && sensors.DirectReading.Sensors.Length==2,"Collapsing releases extra handles and retains both fans");
         Check(sensors.AmdReading.PackageWatts.HasValue,"Collapsing extra sensors retains taskbar power");
+        sensors.EnableDetails(false);await Task.Delay(2200);
+        var hidden=JsonSerializer.SerializeToElement(sensors.DeviceDiagnostics,Protocol.Json);
+        Check(!hidden.GetProperty("fan_connected").GetBoolean() && sensors.DirectReading.Sensors.Length==0,"Closing the popup stops fans and clears readings");
         Console.WriteLine(JsonSerializer.Serialize(new{unopened,closed,apu_watts=sensors.AmdReading.PackageWatts,samples_continue=sensors.Latest.SampledAt},Protocol.Json));
     }
 }

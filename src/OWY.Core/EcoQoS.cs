@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 namespace OWY.Core;
 
-/// <summary>EcoQoS for background processes and synchronous work on pooled threads.</summary>
+/// <summary>Windows Efficiency mode for OWY processes and EcoQoS for scoped work.</summary>
 public static class EcoQoS
 {
     const uint ExecutionSpeed=1;
@@ -12,7 +12,7 @@ public static class EcoQoS
     [StructLayout(LayoutKind.Sequential)]
     struct State {public uint Version,ControlMask,StateMask;}
 
-    public static void EnableProcess(Process process)
+    public static void EnableEfficiencyMode(Process process)
     {
         var state=new State{Version=1};
         if(!GetProcessInformation(process.Handle,ProcessPowerThrottling,ref state,12))
@@ -20,6 +20,8 @@ public static class EcoQoS
         state.ControlMask|=ExecutionSpeed;state.StateMask|=ExecutionSpeed;
         if(!SetProcessInformation(process.Handle,ProcessPowerThrottling,ref state,12))
             throw Failure("enable process EcoQoS");
+        // Task Manager's Low priority class is named Idle in .NET.
+        process.PriorityClass=ProcessPriorityClass.Idle;
     }
 
     // A scope must finish on its original native thread, before any await.

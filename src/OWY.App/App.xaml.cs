@@ -32,6 +32,12 @@ public partial class App : Application
         {
             Directory.CreateDirectory(data);
             var settings=Settings.Load(Path.Combine(data,"settings.json"),out settingsIssue);currentSettings=settings;
+            using var appProcess=Process.GetCurrentProcess();
+            try{EcoQoS.EnableEfficiencyMode(appProcess);}
+            catch(System.ComponentModel.Win32Exception ex)
+            {
+                settingsIssue=$"{settingsIssue} Efficiency mode unavailable: {ex.Message}".Trim();
+            }
             engine=new(Path.Combine(data,"history"));
             strip=new(Path.Combine(AppContext.BaseDirectory,"assets","OWY.ico"));
             strip.Configure(settings.ShowTaskbar,settings.ShowNetwork,settings.ShowWatts);

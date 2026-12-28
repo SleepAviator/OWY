@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType><UseWinUI>true</UseWinUI><WindowsPackageType>None</WindowsPackageType>
-    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained><RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained><RuntimeIdentifier>win-$(PlatformTarget)</RuntimeIdentifier>
     <SelfContained>true</SelfContained><ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- Avoid the measured minute-one background recompilation burst in this monitor. -->
     <TieredPGO>false</TieredPGO>

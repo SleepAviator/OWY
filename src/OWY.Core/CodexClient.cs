@@ -27,7 +27,7 @@ public sealed class CodexClient : IAsyncDisposable
                 info.ArgumentList.Add("-B");info.ArgumentList.Add("-u");info.ArgumentList.Add(Path.Combine(directory,"worker","owy_worker.py"));
                 info.Environment["PYTHONDONTWRITEBYTECODE"]="1";
                 process=Process.Start(info)??throw new IOException("Codex worker did not start");
-                EcoQoSApplied=false;EcoQoS.EnableProcess(process);EcoQoSApplied=true;
+                EcoQoSApplied=false;EcoQoS.EnableEfficiencyMode(process);EcoQoSApplied=true;
                 var stdout=new BoundedLineReader(process.StandardOutput);var errorLines=new BoundedLineReader(process.StandardError,4096);
                 errors=Task.Run(async()=>{string? line;while((line=await errorLines.Read(stop.Token)) is not null)stderr=line[..Math.Min(line.Length,240)];});
                 long sequence=0;
