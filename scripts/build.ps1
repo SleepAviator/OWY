@@ -23,7 +23,7 @@ if(!(Test-Path "$python\python.exe")){
   [System.IO.File]::WriteAllText("$python\python313._pth","python313.zip`r`n.`r`n..\worker`r`n",[System.Text.Encoding]::ASCII)
 }
 $rid="win-$Architecture"
-$buildArgs=@('-c','Release',"-p:RuntimeIdentifier=$rid",'-p:RestoreLockedMode=true','-v','minimal')
+$buildArgs=@('-c','Release',"-p:RuntimeIdentifier=$rid",'-p:RestoreLockedMode=true','-p:DebugType=None','-p:DebugSymbols=false','-v','minimal')
 if($arm){$buildArgs+='-p:Platform=ARM64'}
 $defaultPackage=if($arm){'artifacts\package-arm64'}else{'artifacts\package'}
 $package=if($OutputDirectory){[IO.Path]::GetFullPath($OutputDirectory)}else{Join-Path $ProjectRoot $defaultPackage}

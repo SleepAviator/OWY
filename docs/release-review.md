@@ -102,12 +102,8 @@ blanket assurance of copyright ownership or exclusivity.
 ## Evidence limits
 
 The efficiency figure uses a short AC resource sample, not an electrical-power
-comparison. Combined UI/worker CPU was 1.25% of one logical core, slightly above
-the original 1% target. No quantitative battery-life improvement is claimed.
+comparison. The earlier two-row build used 0.62% of one logical core in that sample. No quantitative battery-life improvement is claimed.
 Zero recorded NVIDIA process memory is not proof that the GPU was physically
 asleep. The sensor pictures use fictional numbers and are labelled as previews.
 
-Before any public binary release: validate signing/deployment on a clean
-machine, retain dependency licences, provide the covered Corresponding Source,
-and review the paid-licensing ownership/interface questions above. No public
-repository, release upload or telemetry upload is created by this preparation.
+The GitHub installers include matching OWY source and notices. Setup downloads the runtime dependencies from NuGet and Python.org after the recipient reviews the terms. The diagnostics option only verifies downloads. The web installers are unsigned. Windows policy can block unsigned executables.

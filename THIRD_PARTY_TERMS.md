@@ -23,7 +23,9 @@ restrictions. See `licenses/nuget-dependencies.json` and THIRD_PARTY_NOTICES.md
 for the complete package licence/notice inventory; Python's terms are also in
 `python/LICENSE.txt` in binary packages.
 
-Run `install.ps1 -ShowThirdPartyTerms` to print this document and the complete
+The GitHub web installer shows these terms and Python’s full Windows licence before installation. Its checkbox applies only to the separate runtime terms. It downloads the dependencies directly from NuGet and Python.org. The Python Windows build includes separate Microsoft Distributable Code conditions in `python/LICENSE.txt`. The verification command only checks temporary files and records no acceptance.
+
+For the locally built offline package, run `install.ps1 -ShowThirdPartyTerms` to print this document and the complete
 Microsoft texts. Installation requires typing `ACCEPT`, or an explicit
 `-AcceptThirdPartyTerms` argument after reviewing them. Declining stops before
 installation, settings changes or launch. Automated deployments must obtain

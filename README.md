@@ -4,6 +4,8 @@
 
 OWY shows **network traffic, AI output speed and power** beside the Windows 11 system tray. It monitors local Codex sessions and Claude Code traffic through CC-Switch. Both the app and its token worker run natively on **x64 and ARM64**. No OWY account is required.
 
+**[Download for Windows 11](https://github.com/SleepAviator/OWY/releases/latest)** · [Intel / AMD x64](https://github.com/SleepAviator/OWY/releases/download/v1.0.0/OWY-1.0.0-win-x64-Setup.exe) · [Snapdragon / ARM64](https://github.com/SleepAviator/OWY/releases/download/v1.0.0/OWY-1.0.0-win-arm64-Setup.exe)
+
 ![Two-row taskbar example. Upload 14 KB/s and download 3.2 MB/s above 48 tokens per second and 26 watts.](docs/taskbar.svg)
 
 **↑ Upload · ↓ Download** — The top row shows bytes per second. Uppercase `B` means bytes. OWY chooses decimal `B`, `KB`, `MB` or `GB` and can share one unit between the arrows when space is tight. The popup spells out each rate in full.
@@ -17,6 +19,16 @@ OWY shows **network traffic, AI output speed and power** beside the Windows 11 s
 | Rate only | `48t/s` | |
 
 OWY measures the gap beside the tray, restores readings as space returns and keeps Windows buttons accessible. When even the rate cannot fit, click the owl tray icon to open the popup.
+
+## Install
+
+1. Choose your PC’s architecture under **Settings → System → About → System type**. Download the matching Setup file above. To check the download, run `Get-FileHash .\OWY-1.0.0-win-x64-Setup.exe` in PowerShell with your filename and compare the result with `SHA256SUMS.txt` on the release page.
+2. If OWY is running, select **Stop and quit**. Run Setup, review the terms and select **Install OWY** if you agree.
+3. OWY opens beside the system tray. You can reopen it from Start. Settings, history and previous builds remain under `%LOCALAPPDATA%\OWY`.
+
+Setup requires Windows 11 24H2 or later, .NET Framework 4.8.1, an internet connection and about 1 GB free. No compiler or admin access is required. The installers are unsigned. Windows may block them. Keep Windows protection enabled.
+
+The small installer carries the compiled OWY app, worker scripts, matching source and notices. It downloads architecture-specific runtime files from NuGet and Python.org and checks SHA-256 hashes before installation. For diagnostics, `--verify` checks the same downloads in a temporary folder without installing, running OWY or accepting terms.
 
 ## Inside the popup
 
@@ -107,7 +119,7 @@ Codex desktop side chats can report usage to `127.0.0.1:4319/v1/logs`. The optio
 
 OWY has no upload service or external analytics. Settings and history live in `%LOCALAPPDATA%\OWY`. Diagnostic files may include local paths. Review them before sharing. The build downloads pinned dependencies.
 
-## Build and try
+## Build from source
 
 Build on **Windows x64** using PowerShell from the source folder. The scripts pin .NET SDK **10.0.401**, Windows App SDK **2.5.1** and embedded Python **3.13.9**. Choose the target that matches the PC where OWY will run.
 
@@ -133,7 +145,7 @@ Copy the complete matching package to the target PC. From **inside the package f
 
 Preview mode opens no sensors, token worker, telemetry port or taskbar strip. It leaves private settings untouched. Installation preserves previous builds and private history. Unsigned builds may be blocked by Windows security policy. OWY makes no security-policy changes.
 
-The installer asks for agreement to the separate Microsoft runtime terms
+The offline PowerShell installer asks for agreement to the separate Microsoft runtime terms
 before copying or launching anything. `-AcceptThirdPartyTerms` supports an
 unattended installation only after the recipient has reviewed and agreed to
 them. `-VerifyOnly` checks package integrity, notices and source without
@@ -146,6 +158,17 @@ redistribution. The archive can be extracted and rebuilt without Git; pinned
 SDK/runtime dependencies are downloaded separately under their own terms.
 Use `build.ps1 -OutputDirectory <new-folder>` for another build. Existing
 nonempty output directories are preserved. Checksums detect changed files. The build is unsigned.
+
+### Build the lightweight installers
+
+After both builds above, run these commands from the same Windows x64 checkout. The packaging step uses the cached NuGet packages and the pinned SDK. It fails if it cannot match the installed runtime files byte for byte. The setup launcher uses the Windows .NET Framework in the native process architecture.
+
+```powershell
+.\scripts\setup\build.ps1 -Package .\artifacts\package -Version 1.0.0
+.\scripts\setup\build.ps1 -Package .\artifacts\package-arm64 -Version 1.0.0
+# Run on the matching PC with the corresponding setup filename
+.\tests\Setup.Tests.ps1 -Installer .\artifacts\setup\OWY-1.0.0-win-x64-Setup.exe -CheckDownloads
+```
 
 Run the Python worker tests from the source folder after the x64 build.
 
